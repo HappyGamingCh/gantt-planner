@@ -28,6 +28,7 @@ export function computeForecast(
   actuals: Map<number, Actuals>,
   statusDate: ISODate,
   cal: Calendar,
+  cancelled: ReadonlySet<number> = new Set(),
 ): Map<number, Forecast> {
   const r = halfOf(cal.nextWorkday(statusDate)); // R: the first half remaining work can happen in
   const forecast = new Map<number, Forecast>();
@@ -37,14 +38,17 @@ export function computeForecast(
     const plan = planned.get(task.id)!;
     const act = actuals.get(task.id)!;
     const milestone = plan.duration === 0;
+    // A cancelled task (§5.13) keeps its place among the links, placed like a task not started: no work waits for it,
+    // so neither the status date nor its progress and actual dates move it.
+    const cancel = cancelled.has(task.id);
     let s: Half;
     let f: Half;
 
-    if (act.calcStart !== undefined && act.calcFinish !== undefined) {
+    if (!cancel && act.calcStart !== undefined && act.calcFinish !== undefined) {
       // Completed: actual dates are whole days (§5.5).
       s = halfOf(act.calcStart);
       f = plan.startMs ? halfOf(act.calcFinish) : finishHalf(act.calcFinish);
-    } else if (act.calcStart !== undefined) {
+    } else if (!cancel && act.calcStart !== undefined) {
       // In progress: not moved by predecessors. Remaining work runs from R (or from a future actual start), and no
       // earlier than its FF links allow: an FF link isn't met until the task finishes.
       s = halfOf(act.calcStart);
@@ -57,13 +61,14 @@ export function computeForecast(
     } else if (milestone && !plan.startMs) {
       // Not started, an end milestone (§5.4): the end of its planned finish half, R's day, and every link's.
       const sameDay = morningOf(plan.s) === morningOf(plan.f) && cal.snapHalf(plan.f) === plan.f;
-      f = Math.max(sameDay ? plan.f : endOfDayOf(cal.snapHalf(plan.s)), endOfDayOf(r));
+      f = sameDay ? plan.f : endOfDayOf(cal.snapHalf(plan.s));
+      if (!cancel) f = Math.max(f, endOfDayOf(r));
       for (const link of calcLinks.get(task.id) ?? []) f = Math.max(f, linkHalf(link, placed(link.predId), true, true, cal));
       s = morningOf(f);
     } else {
       // Not started: no earlier than its planned start, R, and every predecessor's forecast (an FF link: the start
       // that makes it finish in the link's half).
-      s = Math.max(cal.snapHalf(plan.s), r);
+      s = cancel ? cal.snapHalf(plan.s) : Math.max(cal.snapHalf(plan.s), r);
       const back = halvesOf(plan.duration) - 1;
       for (const link of calcLinks.get(task.id) ?? []) {
         const pred = placed(link.predId);

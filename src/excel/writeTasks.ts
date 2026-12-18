@@ -17,11 +17,13 @@ export function writeTasks(ws: Worksheet, tasks: readonly Task[], result: Comput
   // merges below the header first (§4.8). Each row then gets its own value back.
   for (const m of mergesOf(ws)) if (m.bottom >= 2) ws.unMergeCells(m.top, m.left, m.bottom, m.right);
   const header = readTasksHeader(ws);
-  // The plan has major tasks (§5.12): the Level column is needed, and Save shows the outline in Excel (§4.8).
+  // The plan has major tasks (§5.12): the Level column is needed, and Save shows the outline in Excel (§4.8). Scope
+  // joins a file once a task has one (§5.13).
   const outline = result.tasks.some((r) => r.level > 1);
+  const scoped = result.tasks.some((r) => r.scope !== undefined);
   let last = header.lastCol;
   for (const column of TASK_COLUMNS) {
-    if (header.known.has(column.field) || (column.field === 'level' && !outline)) continue;
+    if (header.known.has(column.field) || (column.field === 'level' && !outline) || (column.field === 'scope' && !scoped)) continue;
     addTaskColumn(ws, ++last, column);
     header.known.set(column.field, last);
   }

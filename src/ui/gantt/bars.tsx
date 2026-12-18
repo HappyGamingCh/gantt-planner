@@ -77,6 +77,7 @@ export interface MarkProps {
 
 export function PlanMark({ row, top, rowHeight, scale, paint, critical, onDragStart }: MarkProps) {
   const { r } = row;
+  if (r.status === 'Cancelled') return <CancelledMark r={r} top={top} rowHeight={rowHeight} scale={scale} mode="Plan" />;
   const mid = top + rowHeight / 2;
   const { x0, x1, milestone } = span(r, 'Plan', scale);
   const grab = movable(r) ? ' movable' : '';
@@ -106,6 +107,7 @@ export function PlanMark({ row, top, rowHeight, scale, paint, critical, onDragSt
 /** Track bars: a 14 px forecast/actual bar over a 4 px baseline, centred as a 22 px stack in the row. */
 export function TrackMark({ row, top, rowHeight, scale, paint, critical }: MarkProps) {
   const { r } = row;
+  if (r.status === 'Cancelled') return <CancelledMark r={r} top={top} rowHeight={rowHeight} scale={scale} mode="Track" />;
   const slug = STATUS_SLUG[r.status];
   const y = top + (rowHeight - 22) / 2;
   const { x0, x1, milestone } = span(r, 'Track', scale);
@@ -130,6 +132,18 @@ export function TrackMark({ row, top, rowHeight, scale, paint, critical }: MarkP
       {done > 0 && <rect className={`bar-done st-${slug}`} x={x0} y={y} width={done} height={14} rx={BAR_RX} style={paint ? { fill: paint } : undefined} />}
     </>
   );
+}
+
+/**
+ * A cancelled task (§5.13, §7.8): an empty dashed outline where it holds its place among the links — its planned bar
+ * in Plan mode, the place its predecessors give it in Track mode (where its successors' arrows meet it). Never dragged
+ * or ringed; no progress.
+ */
+function CancelledMark({ r, top, rowHeight, scale, mode }: { r: TaskResult; top: number; rowHeight: number; scale: GanttScale; mode: 'Plan' | 'Track' }) {
+  const { x0, x1, milestone } = span(r, mode, scale);
+  if (milestone) return <Diamond cx={(x0 + x1) / 2} cy={top + rowHeight / 2} half={HALF - 0.5} className="ms-cancelled" />;
+  const [y, height] = mode === 'Track' ? [top + (rowHeight - 22) / 2, 14] : [top + rowHeight / 2 - 8, 16];
+  return <rect className="bar-cancelled" x={x0 + 0.5} y={y + 0.5} width={Math.max(1, x1 - x0 - 1)} height={height - 1} rx={BAR_RX - 0.5} />;
 }
 
 /**
@@ -187,6 +201,13 @@ export function MarkLabel({
   const { x1, milestone } = span(r, mode, scale);
   const mid = top + rowHeight / 2;
   if (r.summary && mode === 'Plan') return null; // a major task's bar speaks for itself in Plan mode (§7.8)
+  if (r.status === 'Cancelled' && !r.summary) {
+    return (
+      <text className="bar-label label-cancelled" x={x1 + dx} y={milestone || mode === 'Plan' ? mid : top + (rowHeight - 22) / 2 + 7}>
+        Cancelled
+      </text>
+    );
+  }
   if (mode === 'Plan') {
     const text = milestone ? formatDayMonth(r.plannedFinish) : task.assigned.join(', ');
     return text ? (

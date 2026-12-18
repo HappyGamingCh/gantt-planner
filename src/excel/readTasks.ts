@@ -8,6 +8,7 @@ import { cellText, cleanName, isBlank, isFormula, isNoon, isPercentFormat, parse
 import type { CellNote, CellValue, Row, Style, Worksheet } from './exceljs';
 import { BUDDHIST_ERA, formulaIssue, predecessorsNotText, quotedList, taskHeaderHint } from './readMessages';
 import { COLUMN_OF, TASK_COLUMNS, readTasksHeader, type TaskField, type TasksHeader } from './schema';
+import { parseScope } from './scope';
 
 /** The Excel row a task was read from (kept in `task.source`). The writer uses it to keep the row's formatting and
  * unparsed text (§4.8); it travels with the task through moves, renumbering and undo. */
@@ -37,7 +38,9 @@ export function emptyLayout(): TasksLayout {
 /** Input columns that make a row a task (§4.3); ID alone doesn't. */
 const DATA_FIELDS = TASK_COLUMNS.filter((c) => !c.calc && c.field !== 'id' && c.field !== 'level').map((c) => c.field);
 /** Columns a major task's row has calculated values in (§5.12): the reader neither reports nor keeps text there. */
-const CALCULATED_ON_SUMMARY: readonly string[] = ['plannedStart', 'plannedDuration', 'plannedFinish', 'progress', 'actualStart', 'actualFinish'];
+const CALCULATED_ON_SUMMARY: readonly string[] = ['plannedStart', 'plannedDuration', 'plannedFinish', 'progress', 'actualStart', 'actualFinish', 'scope'];
+/** Input columns a file may do without: Level (all Level 1) and Scope (§4.3). */
+const OPTIONAL_FIELDS: readonly TaskField[] = ['level', 'scope'];
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
@@ -92,8 +95,8 @@ export function readTasks(
   // kept, so Save loses nothing.
   const noName = !header.known.has('name') && rows.length > 0;
   if (noName) issues.push(makeIssue('E_NO_TASK_HEADER', { hint: taskHeaderHint(ws, header) }));
-  // Level is optional: a file without it is all Level 1 (§4.3).
-  const missing = TASK_COLUMNS.filter((c) => !c.calc && c.field !== 'level' && !header.known.has(c.field));
+  // Level and Scope are optional (§4.3).
+  const missing = TASK_COLUMNS.filter((c) => !c.calc && !OPTIONAL_FIELDS.includes(c.field) && !header.known.has(c.field));
   if (rows.length > 0 && !noName && missing.length > 0 && header.extras.length > 0) {
     const extras = header.extras.map((e) => e.key);
     issues.push(makeIssue('W_COLUMNS_NOT_FOUND', { missing: quotedList(missing.map((c) => c.header)), extras: quotedList(extras) }));
@@ -253,6 +256,12 @@ function readTask(
   const actualStart = date('actualStart');
   const actualFinish = date('actualFinish');
 
+  // Scope (§4.7, §5.13): another word for Cancelled or Addition is rewritten; other text stays as typed (§4.8).
+  const scopeText = text('scope').trim();
+  const scope = parseScope(scopeText);
+  if (scope === 'bad') issues.push({ ...makeIssue('W_BAD_SCOPE', { id, text: scopeText }), field: 'scope' });
+  else if (scope !== undefined && scopeText !== scope) change('scope', scopeText, scope, 'corrected', `Written as ${scope}`);
+
   const extra: Record<string, unknown> = {};
   for (const { key, col } of header.extras) {
     const value = source.values[col] ?? null;
@@ -260,8 +269,8 @@ function readTask(
   }
 
   // Planned text Save keeps until the user sets the field, even after the app fills in derived values (§4.8).
-  const unparsed = (['plannedStart', 'plannedDuration', 'level'] as const).filter((f) =>
-    f === 'plannedStart' ? parseDate(valueOf(f), date1904).bad : f === 'plannedDuration' ? duration.bad : levelValue.bad,
+  const unparsed = (['plannedStart', 'plannedDuration', 'level', 'scope'] as const).filter((f) =>
+    f === 'plannedStart' ? parseDate(valueOf(f), date1904).bad : f === 'plannedDuration' ? duration.bad : f === 'level' ? levelValue.bad : scope === 'bad',
   );
 
   return {
@@ -281,6 +290,7 @@ function readTask(
     extra,
     source,
     ...(levelValue.value !== undefined ? { level: levelValue.value } : {}),
+    ...(scope !== undefined && scope !== 'bad' ? { scope } : {}),
     ...(unparsed.length > 0 ? { unparsed } : {}),
   };
 }

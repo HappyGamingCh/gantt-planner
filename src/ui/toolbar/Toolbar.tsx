@@ -6,7 +6,7 @@ import type { ComputeResult, Plan, Status } from '../../engine/types';
 import { addTask, deleteSelected, linkSelected, unlinkSelected } from '../../store/edit';
 import { collapseAll, expandAll, groupSelected, indentSelected, outdentSelected, ungroupSelected } from '../../store/outline';
 import { assigneeKey, assigneeNames, isFiltering, matches, rowsOf, shownSelection, type Row } from '../../store/selectors';
-import { NO_FILTERS, setDensity, setFilters, setZoom, toggleColumn, useStore, type Filters } from '../../store/store';
+import { NO_FILTERS, setDensity, setFilters, setZoom, toggleColumn, useStore, type Filters, type ScopeChoice } from '../../store/store';
 import { redo, undo } from '../../store/undo';
 import { plural } from '../common/format';
 import { Menu } from '../common/Menu';
@@ -24,6 +24,13 @@ const ZOOMS: readonly { value: Zoom; label: string }[] = [
 ];
 // Late first: it is the filter used most (the KPI strip's "N late" sets it too).
 const STATUSES: readonly Status[] = ['Late', 'In Progress', 'Not Started', 'Completed'];
+/** §7.6: tick the first two to hide cancelled tasks, Addition alone to find the additions (§5.13). */
+const SCOPES: readonly { value: ScopeChoice; label: string }[] = [
+  { value: 'Original', label: 'Original plan' },
+  { value: 'Addition', label: 'Addition' },
+  { value: 'Cancelled', label: 'Cancelled' },
+];
+const scopeLabel = (s: ScopeChoice) => SCOPES.find((x) => x.value === s)!.label;
 const DENSITIES: readonly { value: Density; label: string }[] = [
   { value: 'compact', label: 'Compact rows' },
   { value: 'default', label: 'Default rows' },
@@ -142,12 +149,12 @@ function SearchBox() {
 
 function FilterButton({ plan }: { plan: Plan }) {
   const filters = useStore((s) => s.filters);
-  const count = filters.assignees.length + filters.statuses.length;
+  const count = filters.assignees.length + filters.statuses.length + filters.scopes.length;
   return (
     <Popover
       label="Filter"
       quiet
-      title="Filter by status or assignee"
+      title="Filter by status, scope or assignee"
       button={
         <>
           <Funnel size={16} aria-hidden="true" /> <span className="toolbar-label">Filter</span>
@@ -160,6 +167,12 @@ function FilterButton({ plan }: { plan: Plan }) {
         {STATUSES.map((s) => (
           <label key={s} className="check">
             <input type="checkbox" checked={filters.statuses.includes(s)} onChange={() => setFilters({ statuses: toggled(filters.statuses, s) })} /> {STATUS_LABEL[s]}
+          </label>
+        ))}
+        <h4>Scope</h4>
+        {SCOPES.map((s) => (
+          <label key={s.value} className="check">
+            <input type="checkbox" checked={filters.scopes.includes(s.value)} onChange={() => setFilters({ scopes: toggled(filters.scopes, s.value) })} /> {s.label}
           </label>
         ))}
         <h4>Assignee</h4>
@@ -176,7 +189,7 @@ function FilterButton({ plan }: { plan: Plan }) {
           ))}
         </div>
         {count > 0 && (
-          <button type="button" className="btn-link" onClick={() => setFilters({ assignees: [], statuses: [] })}>
+          <button type="button" className="btn-link" onClick={() => setFilters({ assignees: [], statuses: [], scopes: [] })}>
             Clear filters
           </button>
         )}
@@ -235,6 +248,7 @@ export function ActiveFilters({ plan, result, filters }: { plan: Plan; result: C
       detail: statusChipDetail(s, rows, filters),
       clear: () => setFilters({ statuses: filters.statuses.filter((x) => x !== s) }),
     })),
+    ...filters.scopes.map((s) => ({ key: `c:${s}`, label: scopeLabel(s), clear: () => setFilters({ scopes: filters.scopes.filter((x) => x !== s) }) })),
     ...filters.assignees.map((a) => ({ key: `a:${a}`, label: names.get(a) ?? a, clear: () => setFilters({ assignees: filters.assignees.filter((x) => x !== a) }) })),
   ];
   return (

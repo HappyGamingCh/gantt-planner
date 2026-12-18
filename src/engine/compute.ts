@@ -41,21 +41,26 @@ export function compute(
   }
 
   const graph = buildGraph(leaves, issues, changes, outline.summaries);
+  // §5.13: a cancelled task keeps its place among the links but counts nowhere.
+  const cancelled = new Set(leaves.filter((t) => t.scope === 'Cancelled').map((t) => t.id));
   const startMs = startMilestones(graph.order, graph.calcLinks);
   const planned = schedulePlanned(graph.order, graph.calcLinks, startMs, project, calendar, issues, changes);
-  const actuals = applyActualRules(leaves, planned, sd, calendar, issues, changes);
-  const forecast = computeForecast(graph.order, graph.calcLinks, planned, actuals, sd, calendar);
-  const floats = computeTotalFloat(graph.order, graph.calcLinks, planned, actuals, forecast, calendar);
+  const actualIssues: Issue[] = []; // no warnings about a cancelled task's progress or actual dates
+  const actuals = applyActualRules(leaves, planned, sd, calendar, actualIssues, changes);
+  issues.push(...actualIssues.filter((i) => i.taskId === undefined || !cancelled.has(i.taskId)));
+  const forecast = computeForecast(graph.order, graph.calcLinks, planned, actuals, sd, calendar, cancelled);
+  const floats = computeTotalFloat(graph.order, graph.calcLinks, planned, actuals, forecast, calendar, cancelled);
 
-  const rows: TaskCalc[] = [];
+  const calcs: TaskCalc[] = [];
   const levelOf = new Map(tasks.map((t, i) => [t.id, levels[i]!]));
   const leafResults = leaves.map((task): TaskResult => {
     const plan = planned.get(task.id)!;
     const act = actuals.get(task.id)!;
     const fc = forecast.get(task.id)!;
     const totalFloat = floats.get(task.id);
-    const variance = taskVariance(plan.f, fc.f, act.calcFinish !== undefined, calendar);
-    const status = taskStatus(act.calcFinish !== undefined, variance, act.calcStart !== undefined || act.progress > 0);
+    const cancel = cancelled.has(task.id);
+    const variance = cancel ? 0 : taskVariance(plan.f, fc.f, act.calcFinish !== undefined, calendar);
+    const status = cancel ? 'Cancelled' : taskStatus(act.calcFinish !== undefined, variance, act.calcStart !== undefined || act.progress > 0);
     const row: TaskCalc = {
       id: task.id,
       assigned: task.assigned,
@@ -75,7 +80,7 @@ export function compute(
       fs: fc.s,
       ff: plan.startMs ? endOfDayOf(fc.f) : fc.f,
     };
-    rows.push(row);
+    calcs.push(row);
     return {
       id: task.id,
       level: levelOf.get(task.id)!,
@@ -93,6 +98,7 @@ export function compute(
       ...(finishesMidday(fc.f, plan.startMs) ? { forecastFinishMidday: true } : {}),
       variance,
       status,
+      ...(task.scope ? { scope: task.scope } : {}),
       predecessorsText: graph.predecessorsText.get(task.id)!,
       links: graph.calcLinks.get(task.id)!,
       successorsText: graph.successorsText.get(task.id)!,
@@ -103,7 +109,10 @@ export function compute(
   });
 
   const resultOf = new Map(leafResults.map((r) => [r.id, r]));
-  const calcOf = new Map(rows.map((row) => [row.id, row]));
+  const calcOf = new Map(calcs.map((row) => [row.id, row]));
+  const rows = calcs.filter((row) => !cancelled.has(row.id)); // the metrics leave cancelled tasks out (§5.8)
+  const work = calcs.filter((row) => !row.isMilestone);
+  const scope = { cancelled: work.filter((row) => cancelled.has(row.id)).length, added: work.filter((row) => resultOf.get(row.id)!.scope === 'Addition').length };
   const results = tasks.map((task) => {
     const leafIds = outline.leavesOf.get(task.id);
     if (!leafIds) return resultOf.get(task.id)!;
@@ -115,7 +124,7 @@ export function compute(
 
   return {
     tasks: results,
-    summary: summarizeProject(rows, project, calendar),
+    summary: summarizeProject(rows, project, calendar, scope),
     byAssignee: summarizeByAssignee(rows, resources, sd, calendar),
     sCurve: buildSCurve(rows, sd, calendar),
     issues,

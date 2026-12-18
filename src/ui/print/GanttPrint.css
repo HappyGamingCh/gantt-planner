@@ -124,6 +124,19 @@
   color: var(--text-2);
 }
 
+/* A cancelled task (§7.7): grey, its name struck through, as in the grid */
+.print-cancelled {
+  color: var(--text-3);
+}
+
+.print-cancelled:not(.print-summary) .print-name {
+  text-decoration: line-through;
+}
+
+.print-status.st-cancelled {
+  color: var(--text-3);
+}
+
 .print-chart {
   flex: none;
 }

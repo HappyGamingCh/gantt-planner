@@ -6,6 +6,7 @@ import { cellText, isFormula, isNoon, parseDate, parseDuration, parseNumber } fr
 import type { CellValue } from './exceljs';
 import type { SourceRow, TasksLayout } from './readTasks';
 import { COLUMN_OF, type TaskColumn, type TaskField } from './schema';
+import { parseScope } from './scope';
 
 /**
  * The value the app writes for a known column; ISO strings for date columns (with ` afternoon` / ` midday` for a half
@@ -25,12 +26,16 @@ export function writtenValue(task: Task, r: TaskResult, field: TaskField): strin
       return r.summary ? r.summary.actualFinish : task.actualFinish;
     case 'remarks':
       return task.remarks;
+    case 'scope':
+      return r.scope; // a major task's is its roll-up (§5.12)
     default:
       return resultValue(r, field);
   }
 }
 
-function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | 'name' | 'assigned' | 'actualFinish' | 'remarks'>) {
+function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | 'name' | 'assigned' | 'actualFinish' | 'remarks' | 'scope'>) {
+  // A cancelled task has no forecast, variance or critical flag in the file (§4.8, §5.13).
+  const cancelled = r.status === 'Cancelled';
   switch (field) {
     case 'predecessors':
       return r.predecessorsText;
@@ -51,18 +56,18 @@ function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | '
     case 'status':
       return r.status;
     case 'forecastStart':
-      return withHalf(r.forecastStart, r.forecastStartPM, 'afternoon');
+      return cancelled ? undefined : withHalf(r.forecastStart, r.forecastStartPM, 'afternoon');
     case 'forecastFinish':
-      return withHalf(r.forecastFinish, r.forecastFinishMidday, 'midday');
+      return cancelled ? undefined : withHalf(r.forecastFinish, r.forecastFinishMidday, 'midday');
     case 'variance':
-      return r.variance;
+      return cancelled ? undefined : r.variance;
     case 'critical':
       return r.critical ? 'Yes' : undefined;
   }
 }
 
 /** Input columns that a major task's row has calculated values in (§5.12). */
-const CALCULATED_ON_SUMMARY: readonly TaskField[] = ['plannedStart', 'plannedDuration', 'progress', 'actualStart', 'actualFinish'];
+const CALCULATED_ON_SUMMARY: readonly TaskField[] = ['plannedStart', 'plannedDuration', 'progress', 'actualStart', 'actualFinish', 'scope'];
 
 /** Calculated-only columns; the engine records Changes for the other calculated values (§5.3). */
 const CALCULATED_ONLY = ['actualDuration', 'successors', 'status', 'forecastStart', 'forecastFinish', 'variance', 'critical'] as const;
@@ -130,6 +135,8 @@ export function keepsUnparsed(column: TaskColumn, task: Task, original: CellValu
       return (task.plannedDuration === undefined || !!task.unparsed?.includes('plannedDuration')) && parseDuration(original).bad;
     case 'progress':
       return task.progress === 0 && parseNumber(original, true).bad;
+    case 'scope':
+      return (task.scope === undefined || !!task.unparsed?.includes('scope')) && parseScope(cellText(original)) === 'bad';
     default:
       return false;
   }

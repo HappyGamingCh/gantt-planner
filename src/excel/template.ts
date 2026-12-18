@@ -69,6 +69,13 @@ const VALIDATION: Partial<Record<TaskField, DataValidation>> = {
     formulae: [1, MAX_LEVEL],
     ...error('Level', `Enter a whole number from 1 to ${MAX_LEVEL}: 1 = top level; a row followed by deeper rows is a major task.`),
   },
+  // §5.13: blank = in the original plan.
+  scope: {
+    type: 'list',
+    allowBlank: true,
+    formulae: ['"Cancelled,Addition"'],
+    ...error('Scope', 'Choose Cancelled or Addition, or leave it blank for work in the original plan.'),
+  },
   // Decimal, not whole: typing 50% stores 0.5, which the reader turns back into 50 (§4.7).
   progress: {
     type: 'decimal',

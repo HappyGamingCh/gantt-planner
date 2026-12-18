@@ -9,7 +9,7 @@ import { loadPrefs, savePrefs } from './prefs';
 import { shownSelection } from './selectors';
 import { CLOSED, type Filters, type State, type Toast } from './state';
 
-export { CLOSED, NO_FILTERS, type Dialog, type FileSession, type Filters, type ReadIssue, type State, type Toast } from './state';
+export { CLOSED, NO_FILTERS, type Dialog, type FileSession, type Filters, type ReadIssue, type ScopeChoice, type State, type Toast } from './state';
 
 export const useStore = create<State>()(() => ({
   ...CLOSED,

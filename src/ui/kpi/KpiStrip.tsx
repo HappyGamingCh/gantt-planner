@@ -81,7 +81,7 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
   const share = (n: number) => `${total > 0 ? (n / total) * 100 : 0}%`;
   // Captions (§7.5). Tasks counts milestones, not statuses: the report donut folds late tasks into its other buckets,
   // so status counts here would disagree with it.
-  const milestones = s.milestones.total > 0 ? `milestones ${s.milestones.done}/${s.milestones.total}` : undefined;
+  const milestones = <CaptionParts parts={tasksCaption(s)} />;
   const left = Math.max(0, s.durationDays - s.elapsedDays);
   const lateLabel = onShowLate ? (
     <button type="button" className="kpi-state kpi-bad kpi-link" aria-pressed={lateOn} title={lateOn ? 'Remove the Late filter' : 'Show late tasks and milestones'} onClick={onShowLate}>
@@ -128,7 +128,7 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
         label="Tasks"
         value={noWork ? '0 tasks' : `${completed}/${total} done`}
         extra={late > 0 && lateLabel}
-        caption={noWork ? undefined : milestones}
+        caption={noWork || tasksCaption(s).length === 0 ? undefined : milestones}
         hint={noWork ? undefined : hints.tasks}
       >
         {!noWork && (
@@ -156,6 +156,31 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
   );
 }
 
+/** The Tasks card's caption (§7.5): milestones done / total, then the cancelled tasks and additions (§5.13), if any. */
+export function tasksCaption(s: ComputeResult['summary']): string[] {
+  return [...(s.milestones.total > 0 ? [`milestones ${s.milestones.done}/${s.milestones.total}`] : []), ...scopeCaption(s)];
+}
+
+/** "2 cancelled", "1 added" (§5.13): none, one or both. */
+export function scopeCaption(s: ComputeResult['summary']): string[] {
+  return [...(s.scope.cancelled > 0 ? [`${s.scope.cancelled} cancelled`] : []), ...(s.scope.added > 0 ? [`${s.scope.added} added`] : [])];
+}
+
+/** Caption parts joined with " · ", breaking only between them when the card is narrow (the report's cards). */
+function CaptionParts({ parts }: { parts: string[] }) {
+  if (parts.length === 1) return <>{parts[0]}</>;
+  return (
+    <span className="kpi-caption-parts">
+      {parts.map((p, i) => (
+        <span key={p}>
+          {i > 0 && ' · '}
+          <span className="kpi-nowrap">{p}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 function PlanCards({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const s = result.summary;
   return (
@@ -163,7 +188,7 @@ function PlanCards({ plan, result }: { plan: Plan; result: ComputeResult }) {
       <Card label="Start" value={formatDate(s.plannedStart)} />
       <Card label="Finish" value={formatDate(s.plannedFinish)} />
       <Card label="Duration" value={formatDays(s.durationDays)} caption="working days" hint={PLAN_DURATION_HINT} />
-      <Card label="Tasks" value={String(s.counts.total)} hint="Tasks with a duration; milestones are counted separately." />
+      <Card label="Tasks" value={String(s.counts.total)} caption={scopeCaption(s).length > 0 ? <CaptionParts parts={scopeCaption(s)} /> : undefined} hint="Tasks with a duration; milestones are counted separately." />
       <Card label="Milestones" value={String(s.milestones.total)} />
       <Card label="Assignees" value={String(assigneeCount(plan))} />
     </>

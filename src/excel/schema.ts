@@ -41,7 +41,8 @@ export type TaskField =
   | 'forecastFinish'
   | 'variance'
   | 'critical'
-  | 'remarks';
+  | 'remarks'
+  | 'scope';
 
 export interface TaskColumn {
   field: TaskField;
@@ -77,6 +78,7 @@ export const TASK_COLUMNS: readonly TaskColumn[] = [
   col('variance', 'Variance (d)', 'number', 10, true, ['Variance']),
   col('critical', 'Critical', 'text', 10, true),
   col('remarks', 'Remarks', 'text', 40, false, ['Remark', 'Notes', 'Comment', 'Comments']),
+  col('scope', 'Scope', 'text', 12, false, ['Scope Change']),
 ];
 
 export const COLUMN_OF = Object.fromEntries(TASK_COLUMNS.map((c) => [c.field, c])) as Record<TaskField, TaskColumn>;
@@ -222,6 +224,8 @@ export function statusFill(status: string): Style['fill'] {
       return solid('DBEAFE');
     case 'Late':
       return solid('FEE2E2');
+    case 'Cancelled':
+      return solid('F1F5F9');
     default:
       return { type: 'pattern', pattern: 'none' };
   }

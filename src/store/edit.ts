@@ -2,7 +2,7 @@
 // a single field edit are in rules.ts; Plan ↔ Track in mode.ts.
 import { planCalendar } from '../engine/compute';
 import { isPlanDate } from '../engine/dates';
-import type { ComputeResult, ISODate, Plan, Project, QuickFix, Task } from '../engine/types';
+import type { ComputeResult, ISODate, Plan, Project, QuickFix, Scope, Task } from '../engine/types';
 import { cleanName } from '../excel/cells';
 import { blockEnd, hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withLevels, withTheirTasks } from './outlineOps';
 import { linksOf, renumberBlockers, renumberLinks, withLink, withoutLinks, wouldCycle } from './predecessors';
@@ -40,6 +40,32 @@ function setByUser(task: Task, patch: Partial<Task>): Partial<Task> {
   if (!task.unparsed?.some((f) => f in patch)) return {};
   const unparsed = task.unparsed.filter((f) => !(f in patch));
   return { unparsed: unparsed.length > 0 ? unparsed : undefined };
+}
+
+/** The leaf tasks a row stands for (§5.12): itself, or a major task's leaf tasks. */
+export function leafIdsOf(tasks: readonly Task[], id: number): number[] {
+  const levels = levelsOf(tasks);
+  const block = new Set(withTheirTasks(tasks, [id]));
+  return tasks.filter((t, i) => block.has(t.id) && !isSummaryAt(levels, i)).map((t) => t.id);
+}
+
+/**
+ * §5.13, §8: a task's Scope, in either mode; on a major task, every leaf task's (one undo step). Cancelling keeps every
+ * value the task has. Unreadable Scope text from the file (`unparsed`) gives way to the choice.
+ */
+export function setScope(id: number, scope: Scope | undefined): void {
+  const { plan } = get();
+  if (!plan) return;
+  const leaves = new Set(leafIdsOf(plan.tasks, id));
+  commit((p) => ({
+    ...p,
+    tasks: p.tasks.map((t) => {
+      if (!leaves.has(t.id) || (t.scope === scope && !t.unparsed?.includes('scope'))) return t;
+      const next: Task = { ...t, ...setByUser(t, { scope }) };
+      delete next.scope;
+      return scope ? { ...next, scope } : next;
+    }),
+  }));
 }
 
 /**

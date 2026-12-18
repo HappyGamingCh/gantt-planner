@@ -28,7 +28,7 @@ describe('template workbook — SPEC §4', () => {
 
   it('Tasks: frozen header row and ID/Level/Task columns, autofilter', () => {
     expect(tasks.views[0]).toMatchObject({ state: 'frozen', xSplit: 3, ySplit: 1 });
-    expect(tasks.autoFilter).toBe('A1:S1');
+    expect(tasks.autoFilter).toBe('A1:T1');
   });
 
   it('Tasks: validation on Level, Progress, Planned Duration and the date columns', () => {

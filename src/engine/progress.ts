@@ -26,7 +26,8 @@ function countStatuses(work: readonly TaskCalc[]) {
   };
 }
 
-export function summarizeProject(rows: readonly TaskCalc[], project: Project, cal: Calendar): ProjectSummary {
+/** `rows`: the tasks that count (cancelled ones left out, §5.13); `scope`: the counts of §5.13 for the KPI strip. */
+export function summarizeProject(rows: readonly TaskCalc[], project: Project, cal: Calendar, scope: ProjectSummary['scope'] = { cancelled: 0, added: 0 }): ProjectSummary {
   const sd = project.statusDate;
   const work = rows.filter((t) => !t.isMilestone);
   const milestones = rows.filter((t) => t.isMilestone);
@@ -73,6 +74,7 @@ export function summarizeProject(rows: readonly TaskCalc[], project: Project, ca
     weekPlannedDelta: plannedPctAtSD - plannedAt(weekStart),
     counts: countStatuses(work),
     milestones: { done: milestones.filter((t) => t.status === 'Completed').length, total: milestones.length },
+    scope,
   };
 }
 

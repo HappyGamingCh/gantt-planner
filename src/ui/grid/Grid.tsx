@@ -177,7 +177,7 @@ export function Grid({ rows, tasks, mode, shown, info, suggestions, selection }:
       </div>
       {rows.map((row) => {
         const selected = selection.includes(row.task.id);
-        const classes = ['grid-row', selected && 'selected', row.r.summary && 'row-summary', drag?.block.includes(row.task.id) && 'row-dragging'];
+        const classes = ['grid-row', selected && 'selected', row.r.summary && 'row-summary', row.r.status === 'Cancelled' && 'row-cancelled', drag?.block.includes(row.task.id) && 'row-dragging'];
         return (
           <div key={row.task.id} data-row={row.task.id} role="row" aria-selected={selected} aria-level={outlined ? row.r.level : undefined} className={classes.filter(Boolean).join(' ')} onPointerDown={(e) => onPointerDown(e, row)}>
             {columns.map((c, i) => {

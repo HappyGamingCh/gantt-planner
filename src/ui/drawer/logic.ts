@@ -78,14 +78,21 @@ export function pickerStep(enabled: readonly boolean[], from: number, dir: 1 | -
 
 export interface HeaderChip {
   label: string;
-  slug: 'completed' | 'progress' | 'late' | 'idle';
+  slug: 'completed' | 'progress' | 'late' | 'idle' | 'cancelled' | 'addition';
 }
 
 /**
  * Header chips (§7.9 "(In progress) (Late +3d)"): the work state, then how late. A finished task's variance is
  * history, not an alarm, so it gets a neutral chip.
  */
-export function drawerChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress'>): HeaderChip[] {
+export function drawerChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress' | 'scope'>): HeaderChip[] {
+  if (r.status === 'Cancelled') return [{ label: STATUS_LABEL.Cancelled, slug: 'cancelled' }]; // §5.13: nothing else counts
+  const chips = workChips(r);
+  if (r.scope === 'Addition') chips.push({ label: 'Addition', slug: 'addition' });
+  return chips;
+}
+
+function workChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress'>): HeaderChip[] {
   if (r.status === 'Late') {
     const started = r.actualStart !== undefined || r.progress > 0; // the engine's test for an unfinished task
     return [started ? { label: STATUS_LABEL['In Progress'], slug: 'progress' } : { label: STATUS_LABEL['Not Started'], slug: 'idle' }, { label: `Late ${formatVariance(r.variance)}`, slug: 'late' }];

@@ -192,6 +192,19 @@
   fill: var(--text);
 }
 
+/* A cancelled task (§7.8): an empty dashed outline, in both modes. */
+.bar-cancelled,
+.ms-cancelled {
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+
+.label-cancelled {
+  fill: var(--text-3);
+}
+
 /* Track mode */
 .bar-baseline {
   fill: var(--baseline);

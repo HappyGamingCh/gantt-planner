@@ -7,7 +7,7 @@ import type { Project } from '../../engine/types';
 import { finishSetByLink, type EditField } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { formatDate, formatDays, formatVariance, plural } from '../common/format';
-import { AssigneeChips, ProgressCell, StatusChip } from './cells';
+import { AssigneeChips, ProgressCell, ScopeChip, StatusChip } from './cells';
 import { OutlineSlot } from './outlineCells';
 
 /** `multiline`: a text that keeps its line breaks (Remarks; Alt+Enter adds one, as in Excel). */
@@ -180,13 +180,14 @@ const CATALOG: Column[] = [
     calc: always,
     render: ({ r }) => (r.actualDuration === undefined ? '' : formatDays(r.actualDuration)),
   },
-  { key: 'forecastStart', header: label('Forecast Start'), width: 84, calc: always, render: ({ r }) => formatDate(r.forecastStart) },
+  // A cancelled task has no forecast (§5.13): blank, as in the file.
+  { key: 'forecastStart', header: label('Forecast Start'), width: 84, calc: always, render: ({ r }) => (r.status === 'Cancelled' ? '' : formatDate(r.forecastStart)) },
   {
     key: 'forecastFinish',
     header: label('Forecast Finish'),
     width: 84,
     calc: always,
-    render: ({ r }) => <span className={r.variance > 0 ? 'text-late' : undefined}>{formatDate(r.forecastFinish)}</span>,
+    render: ({ r }) => (r.status === 'Cancelled' ? '' : <span className={r.variance > 0 ? 'text-late' : undefined}>{formatDate(r.forecastFinish)}</span>),
   },
   {
     key: 'variance',
@@ -223,6 +224,8 @@ const CATALOG: Column[] = [
       </span>
     ),
   },
+  // §5.13: set in the drawer (double-click opens it).
+  { key: 'scope', header: label('Scope'), width: 88, render: ({ r }) => r.scope && <ScopeChip scope={r.scope} /> },
 ];
 
 /** A major task's cells other than ID, Task and Remarks are calculated from its tasks (§5.12). */

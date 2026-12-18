@@ -1,5 +1,5 @@
 // Grid cell parts (SPEC §7.7): assignee chips, status chip, progress bar. Also used by the Gantt tooltip.
-import type { Status } from '../../engine/types';
+import type { Scope, Status } from '../../engine/types';
 import type { AssigneeInfo } from '../../store/selectors';
 import { avatarTone } from '../common/contrast';
 import { STATUS_LABEL, STATUS_SLUG } from '../common/status';
@@ -70,6 +70,11 @@ export function AssigneeChips({ names, info, max = 2, budget }: { names: readonl
 
 export function StatusChip({ status }: { status: Status }) {
   return <span className={`status-chip st-${STATUS_SLUG[status]}`}>{STATUS_LABEL[status]}</span>;
+}
+
+/** A task's Scope (§5.13) as a chip: Addition, or Cancelled (as its Status chip). */
+export function ScopeChip({ scope }: { scope: Scope }) {
+  return <span className={`status-chip st-${scope === 'Cancelled' ? 'cancelled' : 'addition'}`}>{scope}</span>;
 }
 
 export function ProgressCell({ progress, status }: { progress: number; status: Status }) {

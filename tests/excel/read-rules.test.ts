@@ -294,12 +294,12 @@ describe('a formatted cell far to the right — SPEC §4.3', () => {
     ws.getCell(2, 16384).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
     const file = await reload(wb);
     expect(tasksSheet(file).columnCount).toBe(16384);
-    expect(readTasksHeader(tasksSheet(file))).toMatchObject({ lastCol: 19, extras: [{ key: 'Crit flag', col: 18 }] });
+    expect(readTasksHeader(tasksSheet(file))).toMatchObject({ lastCol: 20, extras: [{ key: 'Crit flag', col: 18 }] }); // Scope is T
 
     const started = performance.now();
     const saved = await save(file);
     expect(performance.now() - started).toBeLessThan(3000); // was about 6 s
-    expect(tasksSheet(saved).getCell(1, 20).value).toBe('Critical');
+    expect(tasksSheet(saved).getCell(1, 21).value).toBe('Critical');
   });
 
   it('a note in an empty, formatted cell right of the last column makes a user column, so the note moves with its task', async () => {

@@ -48,6 +48,7 @@ Gantt Planner is a lightweight, offline, single-file web app — a simplified MS
 | FS / SS / FF | Link types: finish-to-start (starts after the predecessor finishes) / start-to-start (can start once the predecessor starts) / finish-to-finish (can finish once the predecessor finishes) |
 | Lag | Working days added to a link, in steps of 0.5; negative = lead (overlap) |
 | Milestone | A task with Planned Duration = 0 |
+| Scope | A task's place against the agreed plan (Tasks column `Scope`): blank = in the original plan, `Addition` = work added later, `Cancelled` = planned work that won't be done (§5.13) |
 | Major task | A row that groups the rows under it, like a summary task in MS Project: the rows below it with a deeper Level are its tasks. Its dates, duration and progress are calculated from them (§5.12) |
 | Level | A row's depth in the outline: 1 = top level, 2 = a task of a level-1 major task, and so on (Tasks column `Level`) |
 | Root task | A task with no (valid) predecessors |
@@ -171,12 +172,13 @@ Columns are located **by header name** (case- and whitespace-insensitive, aliase
 | 11 | Actual Finish | | date | Input | |
 | 12 | Actual Duration | | integer | Calc | |
 | 13 | Successors | Successor | text | Calc | |
-| 14 | Status | | text | Calc | `Not Started` / `In Progress` / `Late` / `Completed` |
+| 14 | Status | | text | Calc | `Not Started` / `In Progress` / `Late` / `Completed` / `Cancelled` |
 | 15 | Forecast Start | | date | Calc | 12:00 = afternoon, as Planned Start |
 | 16 | Forecast Finish | | date | Calc | 12:00 = midday, as Planned Finish |
 | 17 | Variance (d) | Variance | number | Calc | Positive = late; steps of 0.5 |
 | 18 | Critical | | `Yes` / blank | Calc | Filled from M5; blank before |
 | 19 | Remarks | Remark, Notes, Comment, Comments | text | Input | |
+| 20 | Scope | Scope Change | `Cancelled` / `Addition` / blank | Input | Blank = in the original plan (§5.13). Optional: a file without the column gets it once a task has a Scope |
 
 **Header styling (template and newly added columns):**
 - Input headers: fill `#1E293B`, white bold text.
@@ -184,8 +186,8 @@ Columns are located **by header name** (case- and whitespace-insensitive, aliase
 - Calc data cells: font color `#64748B`.
 - Freeze the header row and columns A–C (ID, Level, Task). Autofilter on the header row; on save it widens to columns added on the right (never added back if the user removed it).
 - Predecessors cells use the Text format (`@`): the template sets it on the column, and Save sets it on task cells and the column when they are General. In a General cell Excel turns `5,120` into the number 5120 and `3-1` into a date.
-- Column widths: ID 6, Level 7, Task 40, Assigned 22, Predecessors 14, dates 12, numbers 10, Status 13, Remarks 40.
-- Data validation: Progress decimal 0–100 (accepts 50 or 50%; Excel stores 50% as 0.5, which the reader turns back into 50, §4.7); Planned Duration decimal ≥ 0 (the reader rounds to half days, §4.7); Level whole number 1–8; date columns = date.
+- Column widths: ID 6, Level 7, Task 40, Assigned 22, Predecessors 14, dates 12, numbers 10, Status 13, Remarks 40, Scope 12.
+- Data validation: Progress decimal 0–100 (accepts 50 or 50%; Excel stores 50% as 0.5, which the reader turns back into 50, §4.7); Planned Duration decimal ≥ 0 (the reader rounds to half days, §4.7); Level whole number 1–8; Scope a list (`Cancelled`, `Addition`); date columns = date.
 
 ### 4.4 `Resources` sheet
 | Name | Type | Color |
@@ -220,6 +222,7 @@ Short, plain English:
 8. Assigned: separate several names with commas. Working days: the days in Working Days in the `Project` sheet (e.g. Mon-Sat; blank = every day), except the dates in the `Holidays` sheet.
 9. Named ranges must be a fixed range, such as `Resources!$A$2:$A$200`; saving removes or changes other names. For a drop-down list fed from another sheet, name its range and use `=ThatName` as the list's source.
 10. Major tasks: Level sets a row's place in the outline (1 = top). The rows under a row with a deeper Level are its tasks, as indenting in MS Project. A major task's dates, duration and progress are calculated: only its Task, Level and Remarks are yours to edit.
+11. Scope: `Cancelled` = planned work that won't be done (it stays in the plan and the tasks after it still follow it, but it isn't counted in progress); `Addition` = work added after the plan was agreed. Leave it blank for work in the original plan.
 
 ### 4.7 Reading rules
 - **Dates** — accept: Excel date cells (ExcelJS gives a JS `Date` at UTC midnight → convert with `getUTCFullYear/Month/Date`), Excel serial numbers (counted from 1904-01-01 when the workbook uses the 1904 date system), text `YYYY-MM-DD`, text `d/m/yyyy` (day first), text `d-MMM-yy` / `d MMM yyyy`, also with a Thai month (`ม.ค.`–`ธ.ค.` with or without dots, or the full name: `2 พ.ย. 2569`, `2 พฤศจิกายน 2569`). In a date cell or date text, a year from 2493 to 2742 is a Buddhist-era year: 543 is subtracted (`corrected`, "Buddhist-era year converted"); with a Thai month a 2-digit year is Buddhist-era (`69` → 2569 → 2026). A date must fall in the years 1950–2199. A serial number outside Excel's range (above 2958465, e.g. a 10-digit work-order number) is unparseable, never an error; a date cell too large for Excel shows as `#####` in the message. Unparseable → warning (`W_BAD_DATE`; `W_BAD_HOLIDAY` in Holidays), treated as blank, original text kept on save (§4.8).
@@ -232,6 +235,7 @@ Short, plain English:
 - **Level** — a whole number 1–8 (`MAX_LEVEL`); another number is rounded and clamped (`corrected`). Text that isn't a number → `W_BAD_NUMBER`, treated as blank, original text kept on save (§4.8). When no row has a Level (no column, or every cell blank) every row is Level 1 and nothing is recorded. Otherwise a blank Level takes the Level of the row below it — the last row, of the row above (`filled`, "Same level as the row below" / "above"); the first row is Level 1, and a row is at most one Level deeper than the row above (`corrected`). On a major-task row (§5.12) only Task, Level and Remarks are inputs: Assigned and Predecessors are written back as typed but not used (predecessors there → `W_SUMMARY_PREDS`), and its date, duration, progress and actual cells are calculated.
 - **Working Days** (Project sheet) — a list of weekdays separated by `,`, `;`, `/` or spaces, with ranges `Mon-Fri` (`-` or `–`; a range may wrap past Sunday, `Sat-Tue`), case-insensitive: English names (`Mon`, `Monday`, `Tue`, `Tues`, `Thu`, `Thur`, `Thurs`, …, a trailing dot allowed) or Thai ones (`จ`, `อ`, `พ`, `พฤ`, `ศ`, `ส`, `อา` with or without dots, or the full name with or without `วัน`: `จันทร์`, `วันอาทิตย์`), and `All`, `Every day`, `ทุกวัน` for all seven. Blank, or no field → every day, with nothing recorded (a file from before this field opens unchanged). Anything else → warning `W_BAD_WORKING_DAYS`, every day is a working day, and the text is written back unchanged until the working days are set in the app (§4.8).
 - **Predecessors** that Excel already turned into a number with a thousands format (`5,120` → 5120) or into a date (`3-1` → 1 Mar) → `W_PRED_NOT_TEXT`; the cell is written back as it is (the user must retype it).
+- **Scope** — trimmed, case-insensitive: `Cancelled`, `Canceled`, `Cancel`, `ยกเลิก` → Cancelled; `Addition`, `Added`, `Add`, `Additional`, `Add-on`, `เพิ่ม`, `งานเพิ่ม` → Addition; blank → none. A word other than `Cancelled` / `Addition` is rewritten (`corrected`, "Written as Cancelled"). Anything else → warning `W_BAD_SCOPE`, treated as blank, text kept on save (§4.8). On a major-task row Scope is calculated (§5.12): not read.
 - **Planned Start / Planned Duration** that can't be parsed are recorded per task (`Task.unparsed`) so Save keeps their text (§4.8).
 
 ### 4.8 Writing rules
@@ -248,10 +252,11 @@ Short, plain English:
 - **Planned Duration validation:** files made before half days carry the template's whole-number rule on Planned Duration ("Enter a whole number of working days (0 = milestone)."), which makes Excel refuse `0.5`. Save replaces that rule, and only where it is exactly the template's, with the current template's decimal rule; a rule the user made is never changed.
 - **Numbers too large for a date:** a cell in any sheet with a date format and a number above Excel's last day (a 10-digit work-order number) loads as an invalid date, and its number is lost at load. Save empties it (a formula keeps its formula, without the cached value), because written back it would make a file Excel can't open. The reader warns (`W_DATE_TOO_LARGE`) and the first Save asks first (§3.5).
 - **Progress:** a cell with a percent number format (§4.7) gets a fraction (50 → 0.5) so it still shows 50%; `0"%"` gets 50.
-- **Status cell fill:** Completed `#DCFCE7`, In Progress `#DBEAFE`, Late `#FEE2E2`, Not Started none.
-- **Major tasks (§5.12):** on a major-task row Planned Start, Planned Duration, Progress, Actual Start and Actual Finish are calculated too, so Save writes the roll-up there; Successors is blank; Assigned and Predecessors are written back as typed. Level is written on every row (normalized, §4.7).
+- **Status cell fill:** Completed `#DCFCE7`, In Progress `#DBEAFE`, Late `#FEE2E2`, Cancelled `#F1F5F9`, Not Started none.
+- **Scope (§5.13):** `Cancelled` / `Addition`, blank for none. A cancelled task's Forecast Start, Forecast Finish, Variance and Critical cells are blank.
+- **Major tasks (§5.12):** on a major-task row Planned Start, Planned Duration, Progress, Actual Start, Actual Finish and Scope are calculated too, so Save writes the roll-up there; Successors is blank; Assigned and Predecessors are written back as typed. Level is written on every row (normalized, §4.7).
 - **Outline in Excel:** while some row is below Level 1, Save shows the outline: a major task's Task cell is bold and every other Task cell is not, each Task cell is indented by Level − 1, and each row's outline level (row grouping) is Level − 1 (at most 7, Excel's limit) with summary rows above their detail, so Excel's +/− buttons collapse each major task. The app then owns the Task column's bold and indent and the Tasks sheet's row grouping; a plan without major tasks keeps them as the file has them.
-- Missing known columns → append to the right of the header row with the correct header style, width and validation. Level is the exception: a sheet without it gets it only once some row is below Level 1 (the template has it after ID). Keys of `task.extra` without a column → append a plain column with that header.
+- Missing known columns → append to the right of the header row with the correct header style, width and validation. Level is the exception: a sheet without it gets it only once some row is below Level 1 (the template has it after ID). So is Scope: a sheet without it gets it only once a task has a Scope (the template has it after Remarks). Keys of `task.extra` without a column → append a plain column with that header.
 - **Project:** update `Value` cells by `Field`; append missing fields. Working Days is written as the file had it (the cell's text, even text the app couldn't read) until the user changes the working days in the app; then, and for a file without the field, as the list of days in week order from Monday, e.g. `Mon, Tue, Wed, Thu, Fri, Sat, Sun`.
 - **Resources:** rows stay where they are; Save never moves or deletes a row of this sheet. Each app resource keeps the row it was read from (renamed or not); a resource added in the app, and an assignee not listed yet, goes below the last row, so the list keeps its order. In a resource's row only the cells whose value changed are written: the name; the Type, unless the cell holds text the app doesn't read as a type and the user didn't set one; the Color likewise. A row whose name the app no longer has — a removed resource, the name a resource had before it was renamed, or a repeat of either — has its Name, Type and Color cells emptied; its other cells stay. An appended name gets the app's Type/Color when it has them, else blank Type and the resource palette color for its position in the list. Rows that repeat a name still listed, and rows without a name, are left alone. A Resources sheet with content but no `Name` header in row 1 is left as it is (`W_RESOURCES_NO_HEADER`, §4.4).
 - **Holidays:** rows stay where they are, as in Resources. Each row whose Date the reader read keeps it while the app still has that date; its Description cell is written only when the description changed. A row whose date the app no longer has has its Date and Description cells emptied (its other cells stay). New dates go, in date order, to the first rows whose Date and Description cells are both blank, else below the last row, as a date with the `dd-mmm-yy` format (a cell that already has a date format keeps it). Rows with an unreadable date are left alone; so is the sheet when it has content but no `Date` header (§4.5). The template's note in column D is never moved or cleared. A sheet with neither content nor headers gets the `Date` and `Description` headers first.
@@ -379,20 +384,23 @@ Constraints for not-started tasks, from each predecessor's forecast:
 
 In-progress tasks are not moved by predecessors (they already started), except by FF: an FF link isn't met until the task finishes, so its FF′ is no earlier than the half the link allows (the remaining work stretches to it).
 
+A cancelled task (§5.13) is placed like a task not started, without R: `max(snapHalf(PS), constraints)`, whatever its progress and actual dates; its successors count from there.
+
 ### 5.7 Status & variance
 - `finishRef = AF ?? FF′`
 - `Variance (d) = halfDiff(PF, FF′) / 2` → positive = late, negative = early; it can be a half day (`+0.5d`).
 - A completed task compares days: `workdayDiff(PF, AF)`, since actual dates are whole days — a 0.5-day task finished on its planned day is on time, not `+0.5d`.
 - **Status:**
-  1. `Completed` — AF set (or treated as completed)
-  2. `Late` — not completed and Variance > 0
-  3. `In Progress` — AS set or Progress > 0
-  4. `Not Started` — otherwise
+  1. `Cancelled` — its Scope is Cancelled (§5.13); no variance
+  2. `Completed` — AF set (or treated as completed)
+  3. `Late` — not completed and Variance > 0
+  4. `In Progress` — AS set or Progress > 0
+  5. `Not Started` — otherwise
 
 A task not started whose planned start has passed is pushed to R by the forecast, so its forecast finish passes the planned finish and it becomes Late. An in-progress task behind on progress gets a later FF′ and becomes Late. One rule covers both.
 
 ### 5.8 Progress metrics
-- **Every task has equal weight. Milestones are excluded** from all percentages.
+- **Every task has equal weight. Milestones are excluded** from all percentages. **Cancelled tasks (§5.13) are left out** of every metric here and in §5.9: percentages, counts, the project's start, finish, duration and time elapsed, and progress by assignee. The KPI strip also counts the non-milestone tasks that are cancelled and those that are additions.
 - `plannedPct(task, d)`: `d < PS` → 0; `d ≥ PF` → 100; else `countHalves(PS, end of d) / (2 × PD) × 100` (a 0.5-day task reaches 100 at the end of its day).
 - `actualPct(task)` = Progress.
 - **Project actual %** = mean of Progress. **Project planned %** = mean of `plannedPct(task, SD)`.
@@ -414,7 +422,7 @@ Points for every working day from `min(all PS, all AS)` to `max(project PF, proj
 | Actual | start → SD | Not started: 0. Completed: 0 before AS, linear AS→AF, 100 from AF. In progress: 0 before AS, linear from 0 at AS to Progress at SD |
 | Forecast | SD → end | Completed: 100. In progress: linear from Progress at SD to 100 at FF′ (measured from R). Not started: 0 before FS′, linear FS′→FF′, 100 after |
 
-Project value = mean over non-milestone tasks. `forecast(SD) = actual(SD)` so the lines join.
+Project value = mean over non-milestone tasks that aren't cancelled. `forecast(SD) = actual(SD)` so the lines join.
 
 `actualPctAt(d)` used in §5.8 is the Actual series value at `d`.
 
@@ -423,6 +431,7 @@ On the forecast network of tasks that are not completed:
 - In halves (§5.1), milestones placed as in §5.4. Backward pass from the project forecast finish: for tasks without successors `LF = project forecast finish`; `LS = addHalves(LF, −(2 × PD − 1))` (milestones: `LS = LF`, an end milestone's LS being that day's morning).
 - For each link: FS → `pred.LF ≤ addHalves(succ.LS, −(gap + 2 × lag))` (into a milestone: from its LF); SS (only while the predecessor has not started) → `pred.LS ≤ addHalves(succ.LS, −2 × lag)`, then `pred.LF = addHalves(pred.LS, 2 × PD − 1)`; FF → `pred.LF ≤ addHalves(succ.LF, −2 × lag)` (a start-milestone predecessor one half later; into a milestone as FS). Take the minimum. A started predecessor has met its SS links: its start is an actual, and §5.6 never moves an SS successor by the predecessor's finish.
 - `Total float = halfDiff(FF′, LF) / 2`. **Critical = not completed and float ≤ 0.**
+- A cancelled task (§5.13) is never completed, critical or given a float, and the project forecast finish leaves it out. It passes on the late finish its successors give — theirs alone: not capped by the project finish, which it isn't part of — so its predecessors are bounded through it as before; a cancelled task nothing after it waits for bounds nothing.
 
 ### 5.11 Issue catalog
 | Code | Severity | Message | Quick fix |
@@ -460,6 +469,7 @@ On the forecast network of tasks that are not completed:
 | E_NO_TASK_HEADER | error | Tasks sheet: row 1 has no "Task" header{hint} | — |
 | W_COLUMNS_NOT_FOUND | warning | Tasks sheet: columns not found: {missing}. Kept as your own columns: {extras}. If one of them is meant to be a planner column, rename its header in Excel and open the file again | — |
 | W_HOLIDAYS_NO_HEADER | warning | Holidays sheet: no "Date" header in row 1; its dates ({n}) were not used, so they count as working days | — |
+| W_BAD_SCOPE | warning | Task {id}: "{text}" in Scope is not Cancelled or Addition | — |
 | W_BAD_WORKING_DAYS | warning | Project sheet: Working Days "{text}" is not a list of days such as Mon-Sat or Mon, Tue, Wed, so every day counts as a working day. Set the working days in Settings › Calendar | — |
 | W_RESOURCES_NO_HEADER | warning | Resources sheet: no "Name" header in row 1, so its types and colors were not read and Save leaves the sheet as it is (new assignees are not added). Rename the column with the names to "Name" in Excel and open the file again | — |
 | E_SUMMARY_LINK | error | Task {id}: {pid} is a major task; link to a task inside it | Remove link |
@@ -482,10 +492,22 @@ On the forecast network of tasks that are not completed:
   - Actual Start = earliest actual start used for calculation (§5.5); Actual Finish = latest finish once every leaf task is completed, else blank; Actual Duration as §5.5.
   - Progress = the mean progress of its non-milestone leaf tasks (every task weighs the same, as the KPI, §5.8); a major task of milestones only is 100 when all are reached, else 0. Planned % at SD likewise.
   - Variance and Status from its own dates with §5.7: Completed when every leaf task is; Late when its forecast finish is after its planned finish; In progress when one of them has started; else Not started.
+  - Cancelled leaf tasks (§5.13) take no part in these values; a major task whose leaf tasks are all cancelled is `Cancelled`, its dates those of its tasks. Its Scope is `Cancelled` or `Addition` when every leaf task has it, else blank.
   - Critical when any of its leaf tasks is critical.
 - **Links:** a predecessor that names a major task → `E_SUMMARY_LINK` (text kept, link not used; quick fix Remove link). Predecessors typed on a major-task row → `W_SUMMARY_PREDS` (kept as typed, not used).
 - **Counts:** major tasks are not tasks or milestones for the KPI strip, the S-curve, progress by assignee, the critical path, the report's tables or the Filter's counts.
 - **Modes:** a major task always follows its tasks, in Plan and Track mode; it has nothing of its own to freeze.
+
+### 5.13 Scope: cancelled tasks and additions
+A task's Scope (Tasks › `Scope`, §4.3) says how it stands against the agreed plan: blank = in the original plan, `Addition` = work added after the plan was agreed, `Cancelled` = planned work that won't be done. It is set in either mode (§8).
+- **Addition** is a label: the task is calculated, counted and drawn like any other, since it is work to be done. The KPI strip counts additions, the Filter finds them and the report lists them (§7.5, §7.6, §9.3).
+- **Cancelled**: the task stays in the plan as a record and keeps its place among the links, so its successors follow it as before:
+  - Planned schedule (§5.4): as any task, in both modes.
+  - Forecast (§5.6): placed like a task not started, from its Planned Start and its predecessors, but never pushed by the status date (no work is waiting for it) and not moved by its progress or actual dates.
+  - Status `Cancelled` (§5.7): no variance, float or critical flag; never Late.
+  - Left out of every metric (§5.8–§5.9), the report's tables (§9.3) and the project forecast finish, so a project can reach 100 % without it. A planned curve drawn after a task is cancelled is the curve of the remaining scope.
+  - Critical path (§5.10): it passes on the late finish its successors give; a cancelled task nothing after it waits for bounds nothing.
+  - No §5.5 warnings about its progress or actual dates. Its Progress and actual dates are kept as typed, a record of what was done, and can't be edited until the task is restored (§8).
 
 ---
 
@@ -496,7 +518,7 @@ A segmented control in the header switches **Plan** ↔ **Track**. The mode is s
 | | Plan mode | Track mode |
 |---|---|---|
 | Purpose | Build and adjust the baseline | Update progress against the baseline |
-| Editable | Task, Assigned, Predecessors, Planned Start (root tasks), Planned Duration, Planned Finish (→ changes duration), Remarks | Task, Assigned, Progress, Actual Start, Actual Finish, Remarks |
+| Editable | Task, Assigned, Predecessors, Planned Start (root tasks), Planned Duration, Planned Finish (→ changes duration), Remarks, Scope | Task, Assigned, Progress, Actual Start, Actual Finish, Remarks, Scope |
 | Read-only | Actual fields shown on demand only | Planned fields and Predecessors — except tasks added in Track mode during this session (tag "New") |
 | Default grid columns | ID, Task, Assigned, Duration, Start, Finish, Predecessors | ID, Task, Assigned, Progress, Actual Start, Actual Finish, Forecast Finish, Variance, Status |
 | Gantt bars | Planned bars + dependency arrows | Thin baseline bar + forecast/actual bar with progress fill, status colors, status date line; the hovered or selected task's dependency arrows |
@@ -660,7 +682,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 1. **Progress** — actual %; caption "plan 47%"; dual mini bar (plan marker over actual fill).
 2. **Schedule** — variance pts with a state pill colored by state; caption "SPI 0.89".
 3. **Finish** — forecast finish; chip `+3d` (red) / `−2d` (green) / `on time`; caption "planned 9 Dec 26".
-4. **Tasks** — "8/20 done"; "2 late" as a red pill when > 0 — in the main view a toggle button (solid red with white text while the filter is on) that filters the grid to Status = Late (late milestones included; search and assignee filters stay), plain text on the report; stacked mini bar Completed / In progress / Late / Not started (the empty track); caption "milestones 1/3" (milestones done / total; no caption without milestones).
+4. **Tasks** — "8/20 done"; "2 late" as a red pill when > 0 — in the main view a toggle button (solid red with white text while the filter is on) that filters the grid to Status = Late (late milestones included; search and assignee filters stay), plain text on the report; stacked mini bar Completed / In progress / Late / Not started (the empty track); caption "milestones 1/3" (milestones done / total; no caption without milestones), followed by "2 cancelled" and "1 added" when there are any (§5.13; the Plan-mode Tasks card has the same caption).
 5. **Time** — "Day 34 of 60" working days; caption "26 working days left" (to the planned finish, never below 0; "1 working day left"); mini bar.
 
 **Plan mode**: Start · Finish · Duration (working days) · Tasks · Milestones · Assignees (6 compact cards).
@@ -679,7 +701,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - **Zoom**: Day · Week · Month · Fit (segmented).
 - **Search** (`/` focuses): filters by task name, assignee or ID (`12` or `#12`, exact).
 - **Selection under search and filters**: Delete, Link, Unlink, Move up/down and Add task act only on selected rows that are shown; changing the search or filters drops hidden rows from the selection; Move jumps over hidden rows. A task just added, or jumped to from the Issues panel or the drawer's Successors, stays shown (and is scrolled into view) until the search or filters change. Assignee chips show the name as written.
-- **Filter** popover: Status (checkboxes, any of; Late first), Assignee (multi-select). Active filters appear as removable chips under the toolbar. The KPI strip's "N late" sets or clears Status = Late. A status chip states its split when milestones match it too — "Late · 3 tasks, 1 milestone" (counted over the rows all filters match; just "Late" when no milestone does) — because the KPI strip counts tasks only (§7.5), so "3 late" and the 4 rows it shows agree.
+- **Filter** popover: Status (checkboxes, any of; Late first), Scope (checkboxes, any of: Original plan, Addition, Cancelled — e.g. tick the first two to hide cancelled tasks), Assignee (multi-select). A cancelled task matches no Status. Active filters appear as removable chips under the toolbar. The KPI strip's "N late" sets or clears Status = Late. A status chip states its split when milestones match it too — "Late · 3 tasks, 1 milestone" (counted over the rows all filters match; just "Late" when no milestone does) — because the KPI strip counts tasks only (§7.5), so "3 late" and the 4 rows it shows agree.
 - **Columns** popover: toggle optional columns per mode.
 - **Density** (icon): compact / default / comfortable.
 - Gantt header right corner: **Color by** (Status / Assignee), **Critical path** toggle (M5).
@@ -697,6 +719,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
   - Forecast Finish: red when later than planned.
   - Variance: `+3d` red, `−1d` green, `—` muted.
   - Calculated cells: `--text-2`, not editable, tooltip "Calculated".
+  - Cancelled task (§5.13): the row's text in `--text-3` and its name struck through; Status chip "Cancelled" in grey (`--idle`). Optional column **Scope** (Columns popover) shows "Addition" or "Cancelled"; it is set in the drawer (double-click opens it).
   - Plan mode Start on a task with predecessors: link icon + tooltip "Set by predecessors — add lag to delay". Plan mode Finish on a task with an FF link: link icon + tooltip "Set by predecessors — change Duration, or add lag to delay."
 - **Editing**: click selects a cell; Enter / F2 / double-click / typing starts editing (`/` and `?` are shortcuts, not typing: press Enter or F2 first to type them); on the ID or a calculated cell, Enter / F2 / double-click opens the drawer instead; Enter commits and moves down; Tab commits and moves right; Esc cancels. Leaving a cell by clicking another control commits the edit and leaves the focus on that control.
   - Text: inline input. Remarks keep their line breaks: Alt+Enter (as in Excel) or Shift+Enter adds one, and a remark with several lines opens over the rows below.
@@ -726,6 +749,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - **Major-task bars:** 8 px bar across its tasks (PS→PF in Plan mode, FS′→FF′ in Track mode) with 4 px downward end caps, in `--summary`; in Track mode the done part is solid `--summary` and the rest `--summary-soft` with a 1 px `--summary` border, over the 4 px baseline. Label in Track mode: `62%` (Late adds ` · +3d` in red); none in Plan mode. Not draggable; no critical outline.
 - **Weekends:** a Saturday or Sunday the project works (§2) is marked so the week reads at a glance (one it doesn't work is a non-working day, above): in the timeline's day numbers its cell is `--weekend` with the number in `--weekend-text` (a holiday's grey wins), and whenever a day is at least 12 px wide (Day, Week, Fit at 12 px/day or more, the report's Gantt appendix) the chart body tints its column `--weekend-col` (multiply, like holidays), under the holiday columns and the grid lines.
 - **Milestones:** 12 px diamond (`--text` in Plan, status color in Track; a Not started milestone is hollow: white with a 1.5 px `--idle` outline, also in the report's Gantt appendix) with the date as label.
+- **Cancelled tasks (§5.13):** no forecast or progress bar; the planned bar (Plan mode) or the baseline drawn at bar height (Track mode) is an empty bar with a 1 px dashed `--text-3` outline, a milestone an empty dashed diamond; label "Cancelled" in `--text-3`. Arrows are drawn as for any task. Not draggable.
 - **Dependency arrows:** 1.25 px `--arrow`, rounded elbows, 4 px arrowheads. FS: from bar end → right 8 px → vertical → into successor start. SS: from bar start → left 8 px → vertical → into successor start. FF: from bar end → right to 8 px past the later of the two ends → vertical → into the successor's end from the right (the arrowhead points left); into a milestone it is drawn as FS. Plan mode draws every arrow; on hover/select of a task, its arrows turn `--accent` and other arrows dim to 40%. Track mode draws only the hovered or selected task's arrows (to its predecessors and successors), in `--accent`, between the forecast/actual bars. Bar labels start past the 8 px run, so an arrow never crosses their first letter.
 - **Critical path** (M5, toggle): critical bars get a 2 px `--late` outline 2 px clear of the bar (a milestone's ring diamond is 4.5 px larger on each axis), and their arrows turn red.
 - **Interactions:** hover → tooltip card (name, assignees, planned dates, forecast/actual dates, progress, variance; a start in the afternoon reads "3 Nov 2026 afternoon", a finish at midday "4 Nov 2026 midday"), hidden by Esc until the pointer leaves the bar; click → select row (synced with grid); double-click → open drawer. On load and on a mode switch, scroll horizontally to SD (Track) or project start (Plan). Changing zoom keeps the date at the centre of the chart in view; when the previous zoom had nothing to scroll (e.g. Fit), it scrolls to SD / project start. Jumping to a task (Issues panel, successor links) scrolls to its bar as the mode draws it: the planned bar in Plan mode, the forecast/actual bar in Track.
@@ -762,7 +786,8 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 ```
 - Width `--drawer-w`, `--shadow-3`, slides from the right over the Gantt area. The title reads as a heading (no box) until hovered or focused.
 - While open, the drawer follows a plain selection (grid click, ↑/↓ in the grid, Gantt click); Ctrl/Shift multi-select leaves it on its task. **↑ / ↓** in its header step to the previous / next shown row (in row order, so stepping still works when the task has just dropped out of a filter such as Status = Late).
-- Header chips: the work state (Not started / In progress / Completed); a Late task adds a red "Late +Nd" instead of a second "Late"; a finished task with a variance adds a neutral "Finished Nd late / early".
+- Header chips: the work state (Not started / In progress / Completed); a Late task adds a red "Late +Nd" instead of a second "Late"; a finished task with a variance adds a neutral "Finished Nd late / early". A cancelled task shows only a grey "Cancelled" chip; an addition adds an "Addition" chip.
+- **Scope** (§5.13): a segmented control Original · Addition · Cancelled (one undo step), right after Forecast in Track mode (cancelling is a tracking action) and above Remarks in Plan mode. On a major task it sets every leaf task, and shows a value when they all have it.
 - Half days: a Planned Start in the afternoon adds "· afternoon" to the field's label ("Start · afternoon"), a Planned Finish at midday "· midday"; the Forecast line adds "afternoon" / "midday" after its dates (the grid shows the date only). Duration takes steps of 0.5.
 - Forecast (read-only): Forecast Start → Forecast Finish, then ` · +Nd` (red, late) or ` · −Nd` (green, early) when the variance is not 0. On time, the line ends at the finish date (no "—").
 - Sections follow the mode: Plan mode shows Planned first and collapses Actual/Forecast; Track mode shows Progress/Actual first and shows Planned read-only (lock icon).
@@ -852,6 +877,8 @@ One dialog, "Settings", with three tabs — **General**, **Calendar**, **Resourc
 | Edit Planned Duration (Plan) | 0–3650 working days (`MAX_DAYS`) in steps of 0.5 (another decimal is rounded to the nearest half day); a larger value is refused with the toast "Duration must be 0–3650 days" |
 | Edit Planned Finish (Plan) | Sets Planned Duration = `countHalves(PS, end of the new PF day) / 2` (at least 0.5, e.g. a task starting in the afternoon and finishing that day; at most 3650, as above). A finish before Planned Start is refused (nothing changes) with the toast "Finish can't be before the start (2 Nov) — set Duration to 0 for a milestone" |
 | Edit Planned Start on linked task | Disabled (hint: add lag) |
+| Set Scope (both modes) | Drawer (§7.9): Original, Addition or Cancelled; on a major task, for all its leaf tasks. One undo step. Cancelling keeps every value the task has |
+| Edit Progress or actual dates of a cancelled task | Disabled (hint "Cancelled — set Scope back to Original to update its progress."): they are a record of what was done |
 | Edit Planned Finish on a task with an FF link | Disabled, as is dragging its bar's right edge (hint "Set by predecessors — change Duration, or add lag to delay."): the link sets its finish. Changing its Duration moves its start |
 | Change Project Start (Plan) | In Settings › General, when the new date differs and root tasks (no links) start on the old project start, a checked option "Also move N tasks that start on 28 Sep 26 to 5 Oct 26 (linked tasks follow)" ("the task that starts" when there is one) appears under the date. Apply does both as one undo step; Cancel and Esc drop every edit |
 | Change working days or holidays | Settings › Calendar (§7.14), with the other tabs as one undo step. The plan is recomputed with the new calendar: in Plan mode a root task whose Planned Start is now a non-working day moves to the next working day and every planned date follows (toast "Plan recalculated — N tasks moved" · **Review**); in Track mode the baseline stays (§5.4) and forecasts, variance, status and the S-curve change |
@@ -905,6 +932,7 @@ One dialog, "Settings", with three tabs — **General**, **Calendar**, **Resourc
 - **Late tasks**: ID · Task · Assigned · Planned Finish · Forecast Finish · Variance · Progress · Remarks; sorted by variance descending. Critical flag icon from M5. Late milestones are listed too, marked with a diamond, with "—" for Progress; a line above the table reconciles the count with page 1: "3 tasks and 1 milestone are late." (the task number is the KPI late count).
 - **Milestones**: Milestone · Planned date · Forecast/Actual date · Variance · Status.
 - **Look-ahead (next N days)**: tasks in progress, plus tasks whose FS′ or FF′ falls in `(SD, SD + N days]`: ID · Task · Assigned · Forecast Start · Forecast Finish · Progress · Status. Milestones are marked with a diamond.
+- **Scope changes** (only when some task has a Scope, §5.13): additions, then cancelled tasks, each in row order: ID · Task · Scope · Planned Start · Planned Finish · Progress · Remarks. Cancelled tasks appear in no other table.
 - Dates in these tables use `d MMM yyyy` (§7.2); status and date cells don't wrap.
 
 **Page 4+ — Gantt appendix (optional)**
@@ -995,8 +1023,9 @@ export interface Task {
   isNewThisSession?: boolean;
   extra: Record<string, unknown>;              // unknown Excel columns (opaque to the engine)
   source?: unknown;                            // the Excel row it was read from (opaque outside the Excel layer; the writer keeps its formatting)
-  unparsed?: readonly ('plannedStart' | 'plannedDuration' | 'level')[];  // cells the reader couldn't parse; Save keeps their text until the user sets the field
+  unparsed?: readonly ('plannedStart' | 'plannedDuration' | 'level' | 'scope')[];  // cells the reader couldn't parse; Save keeps their text until the user sets the field
   level?: number;                              // outline depth 1–8 (§5.12); undefined = blank (a file without the column: Level 1)
+  scope?: 'Cancelled' | 'Addition';            // §5.13; undefined = in the original plan
 }
 
 export interface Project {
@@ -1087,6 +1116,7 @@ export interface ComputeResult {
   - Progress: milestones excluded, all-milestones project, by-assignee with shared tasks, Unassigned group, this-week deltas.
   - S-curve: planned reaches 100 at project PF; actual(SD) = mean progress; forecast joins actual at SD and reaches 100 at forecast finish.
   - Critical path (M5): simple chain, parallel branches with float, FF links.
+  - Scope: an addition counted as any task; a cancelled task left out of the KPIs, S-curve, assignees and project finish, its successors following it as before, not pushed by the status date, never Late or critical, passing late dates on to its predecessors; a major task all cancelled.
   - FF links: a lag and a lead, half days, from a start milestone and an end milestone, into a milestone (as FS), FF with FS on one task (the later wins), a blank duration, Track-mode frozen, and a plan without FF calculating exactly as before.
   - Half days: the half-day calendar functions; 0.5-day tasks sharing a day, FS/SS with half-day lags, milestones after a midday finish, an afternoon root start, blank duration from a midday finish, Track-mode frozen halves, remaining work rounding (whole vs half), completed variance in days, critical path and S-curve in halves; and a whole-day plan calculating exactly as before.
 - **Excel round-trip (Node, exceljs):** read sample → write → read: data equal; header fills, column widths, freeze panes, data validation and an extra user column/sheet unchanged. Messy fixture: all issues reported, unparseable text preserved. Working Days: every accepted form, unreadable text kept, the field appended to an older file. Holidays and Resources edited in the app: only changed cells written, rows never moved, unreadable rows and sheets without their header left alone, a second save writes nothing new. Half days: 0.5 durations and 12:00 dates read and written back; other times kept; the template's whole-number rule replaced, a user's rule kept.
@@ -1153,6 +1183,7 @@ export interface ComputeResult {
 - [ ] Settings › Calendar: untick Sunday, add a holiday range, Apply → Sundays and the holidays grey, durations skip them, "Plan recalculated" toast; Undo restores; Save and open in Excel: Project › Working Days, new Holidays rows, other rows untouched.
 - [ ] Settings › Resources: rename a contractor (tasks follow), change its color (Gantt by assignee follows), add one, remove an unused one; Save and open in Excel: the rows changed in place.
 - [ ] Half days: set a duration to 0.5 and link a second 0.5-day task → both on one day, bars half a column wide at Day zoom; drag a bar by half a day; Save and open in Excel: 0.5 in Planned Duration, the afternoon start's cell holds 12:00 (shown as the date only), Excel accepts typing 1.5 in Planned Duration.
+- [ ] Scope: cancel a task in Track mode → struck through, dashed outline, out of the KPIs and the S-curve, its successor where it was; mark another as Addition; Filter by Scope; the report lists both; Save and open in Excel: the Scope column with its drop-down, Status "Cancelled".
 - [ ] FF: link a task `FF+1` to another → its bar ends a day after the other's, the arrow runs end to end, its Finish is locked (tooltip), and changing its Duration moves its start; Save and open in Excel: Predecessors `3FF+1`.
 - [ ] Report prints to PDF cleanly.
 - [ ] Print Gantt: in Plan mode with Color by assignee and the critical path on, a collapsed group and a hidden column, the PDF shows the same colours, rings, red arrows, rows and columns; A3 fits more rows; Track mode prints its bars and status date.
@@ -1418,3 +1449,9 @@ Claude Code appends decisions made during the build (date · decision · reason)
 - 2026-12-18 · FF also holds the forecast finish of a task in progress (its remaining work stretches to the link's half) · Unlike FS and SS, an FF link isn't met when the task starts: it can't finish before its predecessor.
 - 2026-12-18 · No floor at the Project Start for a start set by an FF link · The same as a lead today (`3SS-2` can start before the Project Start); the bar shows it, and the planner adds lag or changes the link.
 - 2026-12-18 · A task with an FF link has its Planned Finish locked (grid, drawer: "Set by predecessors — change Duration, or add lag to delay."), and its bar's right edge doesn't drag; Duration stays editable and moves the start · Its finish follows its predecessor as a linked task's start does: a typed finish or a resize would be moved back by the link, so the reason is shown instead.
+- 2026-12-18 · Cancelled tasks and additions (owner request, docs/proposal-cancel.md): one optional input column `Scope` with `Cancelled` / `Addition` (blank = the original plan), not a word in Progress · The owner asked for cancelled tasks and, since a column is added anyway, for additions too, and left the name to us (as in scope additions and scope cuts). Progress's validation refuses text, and a part-done task's % would be lost.
+- 2026-12-18 · A cancelled task keeps its place among the links, so its successors follow it as before (owner decision, instead of the proposal's links passing through it); it is placed like a task not started but never pushed by the status date · The owner wants the tasks after it to stay as they were; a task no one will work can't be late to start, so it pushes nothing.
+- 2026-12-18 · A cancelled task is left out of every metric, the planned S-curve included, and its progress and actual dates stay as typed but locked · Owner approved. They are a record of what was done; Scope back to Original makes them count again.
+- 2026-12-18 · Addition is a label only · It is work to be done like any other; the label lets the KPI strip, the Filter and the report show what was added.
+- 2026-12-18 · The Scope column joins a file only once a task has a Scope (like Level); the template has it with a drop-down · Older files open and save unchanged.
+- 2026-12-18 · Filter by Scope with three checkboxes (Original plan, Addition, Cancelled) rather than a "Hide cancelled" switch · One control both hides cancelled tasks and finds additions, like the Status checkboxes.

@@ -19,32 +19,40 @@ export function computeTotalFloat(
   actuals: Map<number, Actuals>,
   forecast: Map<number, Forecast>,
   cal: Calendar,
+  cancelled: ReadonlySet<number> = new Set(),
 ): Map<number, number> {
   const floats = new Map<number, number>();
   let projectFinish: Half | undefined;
   for (const [id, fc] of forecast) {
+    if (cancelled.has(id)) continue; // no work: it doesn't set the project finish (§5.13)
     const end = planned.get(id)!.startMs ? endOfDayOf(fc.f) : fc.f; // a start milestone's day, as its date counted
     if (projectFinish === undefined || end > projectFinish) projectFinish = end;
   }
   if (projectFinish === undefined) return floats;
   const last = projectFinish;
 
-  const completed = (id: number) => actuals.get(id)!.calcFinish !== undefined;
+  // A cancelled task is placed like a task not started (§5.6), whatever its actual dates: never completed or started.
+  const completed = (id: number) => !cancelled.has(id) && actuals.get(id)!.calcFinish !== undefined;
+  const started = (id: number) => !cancelled.has(id) && actuals.get(id)!.calcStart !== undefined;
   const lateFinish = new Map<number, Half>();
   const lateFinishOf = (id: number) => lateFinish.get(id) ?? (planned.get(id)!.startMs ? morningOf(last) : last);
   // Reverse topological order: every successor is settled before its predecessors.
   for (let i = order.length - 1; i >= 0; i--) {
     const task = order[i];
     if (completed(task.id)) continue;
+    // A cancelled task passes on the late finish its successors give; when nothing after it waits for it, it bounds
+    // nothing (§5.10). It gets no float.
+    const cancel = cancelled.has(task.id);
+    if (cancel && !lateFinish.has(task.id)) continue;
     const plan = planned.get(task.id)!;
     const n = halvesOf(plan.duration);
     const lf = lateFinishOf(task.id);
     const ls = n >= 1 ? cal.addHalves(lf, -(n - 1)) : plan.startMs ? lf : morningOf(lf);
-    floats.set(task.id, cal.halfDiff(forecast.get(task.id)!.f, lf) / 2);
+    if (!cancel) floats.set(task.id, cal.halfDiff(forecast.get(task.id)!.f, lf) / 2);
     for (const link of calcLinks.get(task.id) ?? []) {
       if (completed(link.predId)) continue;
       // A started predecessor has met its SS links: its start is an actual and its finish moves no SS successor (§5.6).
-      if (link.type === 'SS' && actuals.get(link.predId)!.calcStart !== undefined) continue;
+      if (link.type === 'SS' && started(link.predId)) continue;
       const pred = planned.get(link.predId)!;
       const lag = halvesOf(link.lag);
       let bound: Half;
@@ -62,7 +70,9 @@ export function computeTotalFloat(
       } else {
         bound = cal.addHalves(ls, -(fsGap(pred.startMs, n === 0) + lag));
       }
-      if (bound < lateFinishOf(link.predId)) lateFinish.set(link.predId, bound);
+      // A cancelled task isn't part of the project finish, so its late finish is its successors' alone, not capped by it.
+      const current = lateFinish.get(link.predId);
+      if (cancelled.has(link.predId) ? current === undefined || bound < current : bound < lateFinishOf(link.predId)) lateFinish.set(link.predId, bound);
     }
   }
   return floats;

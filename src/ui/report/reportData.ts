@@ -47,6 +47,11 @@ export function milestones(rows: readonly Row[]): Row[] {
   return rows.filter(isMilestone);
 }
 
+/** Scope changes (§9.3, §5.13): the additions, then the cancelled tasks, each in row order. */
+export function scopeChanges(rows: readonly Row[]): Row[] {
+  return [...rows.filter(({ r }) => r.scope === 'Addition'), ...rows.filter(({ r }) => r.scope === 'Cancelled')];
+}
+
 /** The whole-report empty state (§9.3), shown instead of the pages with Print disabled; null when there is a report. */
 export function reportEmptyNote(taskCount: number, sections: Pick<ReportOptions, 'summary' | 'assignees' | 'attention' | 'gantt'>): string | null {
   if (taskCount === 0) return 'No tasks to report yet. Add tasks in Plan mode, then open the report again.';

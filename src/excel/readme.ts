@@ -12,6 +12,7 @@ export const README_LINES = [
   '8. Assigned: separate several names with commas. Working days: the days in Working Days in the Project sheet (e.g. Mon-Sat; blank = every day), except the dates in the Holidays sheet.',
   "9. Named ranges must be a fixed range, such as Resources!$A$2:$A$200; saving removes or changes other names. For a drop-down list fed from another sheet, name its range and use =ThatName as the list's source.",
   "10. Major tasks: Level sets a row's place in the outline (1 = top). The rows under a row with a deeper Level are its tasks, as indenting in MS Project. A major task's dates, duration and progress are calculated: only its Task, Level and Remarks are yours to edit.",
+  "11. Scope: Cancelled = planned work that won't be done (it stays in the plan and the tasks after it still follow it, but it isn't counted in progress); Addition = work added after the plan was agreed. Leave it blank for work in the original plan.",
 ];
 
 export const HOLIDAYS_NOTE = 'Add non-working days here (e.g. public holidays). The working days of the week are set in the Project sheet (Working Days).';

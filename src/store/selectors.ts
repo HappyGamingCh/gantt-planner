@@ -58,14 +58,15 @@ export function assigneeCount(plan: Plan): number {
 
 const SEVERITY = { error: 0, warning: 1, info: 2 } as const;
 
-/** Search and filter (§7.6): text in the name, an assignee or the ID (`12` or `#12`); any chosen assignee; any chosen status. */
+/** Search and filter (§7.6): text in the name, an assignee or the ID (`12` or `#12`); any chosen assignee, status and scope. */
 export function matches(row: Row, filters: Filters): boolean {
   return matchesFilters(row, filters) && (filters.text.trim() === '' || matchesText(row, filters));
 }
 
-/** The Filter's status and assignee choices. */
+/** The Filter's status, scope and assignee choices. */
 function matchesFilters({ task, r }: Row, filters: Filters): boolean {
   if (filters.statuses.length > 0 && !filters.statuses.includes(r.status)) return false;
+  if (filters.scopes.length > 0 && !filters.scopes.includes(r.scope ?? 'Original')) return false;
   return filters.assignees.length === 0 || task.assigned.some((a) => filters.assignees.includes(key(a)));
 }
 
@@ -76,7 +77,7 @@ function matchesText({ task }: Row, filters: Filters): boolean {
   return q !== '' && (String(task.id) === id || task.name.toLowerCase().includes(q) || task.assigned.some((a) => a.toLowerCase().includes(q)));
 }
 
-export const isFiltering = (f: Filters) => f.text.trim() !== '' || f.assignees.length > 0 || f.statuses.length > 0;
+export const isFiltering = (f: Filters) => f.text.trim() !== '' || f.assignees.length > 0 || f.statuses.length > 0 || f.scopes.length > 0;
 
 /**
  * Rows the grid and Gantt show (§7.6, §7.7): those that match the search and filters, and the pinned ones. With major

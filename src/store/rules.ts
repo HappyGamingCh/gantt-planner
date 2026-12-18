@@ -39,6 +39,9 @@ const BASELINE: readonly EditField[] = ['predecessorsText', 'plannedStart', 'pla
 const ACTUALS: readonly EditField[] = ['progress', 'actualStart', 'actualFinish'];
 const DATE_FIELDS: readonly EditField[] = ['plannedStart', 'plannedFinish', 'actualStart', 'actualFinish'];
 
+/** Why a cancelled task's progress and actual dates can't be edited (§8). */
+export const CANCELLED_LOCKED = 'Cancelled — set Scope back to Original to update its progress.';
+
 /** A major task's calculated values (§5.12): only its name and remarks are the user's. */
 export const SUMMARY_CALCULATED = 'Calculated from its tasks.';
 
@@ -47,6 +50,7 @@ export function readOnlyReason(field: EditField, task: Task, r: TaskResult | und
   if (r?.summary && field !== 'name' && field !== 'remarks') return SUMMARY_CALCULATED;
   if (mode === 'Track' && BASELINE.includes(field) && !task.isNewThisSession) return 'Switch to Plan mode to change the baseline.';
   if (mode === 'Plan' && ACTUALS.includes(field)) return 'Switch to Track mode to update progress.';
+  if (r?.status === 'Cancelled' && ACTUALS.includes(field)) return CANCELLED_LOCKED; // a record of what was done (§5.13)
   if (field === 'plannedStart' && r && r.links.length > 0) return 'Set by predecessors — add lag to delay.';
   if (field === 'plannedFinish' && r && finishSetByLink(r)) return FINISH_SET_BY_LINK;
   return null;

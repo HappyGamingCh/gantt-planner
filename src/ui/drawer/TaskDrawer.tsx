@@ -3,17 +3,25 @@
 import { ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { ComputeResult, Plan } from '../../engine/types';
-import { deleteTasks, editTask, finishSetByLink, readOnlyReason, type EditField } from '../../store/edit';
+import { deleteTasks, editTask, finishSetByLink, leafIdsOf, readOnlyReason, setScope, type EditField } from '../../store/edit';
 import { linksOf } from '../../store/predecessors';
-import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore } from '../../store/store';
+import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore, type ScopeChoice } from '../../store/store';
 import { AssigneeInput } from '../common/AssigneeInput';
 import { restoreFocus } from '../common/focus';
 import { formatDate, formatVariance, withHalf } from '../common/format';
+import { Segmented, type SegmentedOption } from '../common/Segmented';
 import { DateField, DaysField, ProgressField, TextField } from './fields';
 import { drawerChips, neighbours } from './logic';
 import { PredecessorEditor } from './PredecessorEditor';
 import { SummaryDetails } from './SummaryDetails';
 import './Drawer.css';
+
+/** §5.13 Scope, in the drawer's own words. */
+const SCOPES: readonly SegmentedOption<ScopeChoice>[] = [
+  { value: 'Original', label: 'Original', title: 'Work in the original plan' },
+  { value: 'Addition', label: 'Addition', title: 'Work added after the plan was agreed' },
+  { value: 'Cancelled', label: 'Cancelled', title: "Planned work that won't be done: the tasks after it still follow it, but it isn't counted" },
+];
 
 /** `order`: the task IDs of the rows as shown (search and filters applied), for the previous / next buttons. */
 export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; result: ComputeResult; suggestions: readonly string[]; order: readonly number[] }) {
@@ -100,15 +108,25 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   );
   const forecast = (
     <Section key="forecast" title="Forecast">
-      <p className="drawer-value">
-        {withHalf(formatDate(r.forecastStart), r.forecastStartPM, 'afternoon')} → {withHalf(formatDate(r.forecastFinish), r.forecastFinishMidday, 'midday')}
-        {r.variance !== 0 && (
-          <>
-            {' · '}
-            <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance)}</span>
-          </>
-        )}
-      </p>
+      {r.status === 'Cancelled' ? (
+        <p className="drawer-empty">Cancelled: no forecast.</p>
+      ) : (
+        <p className="drawer-value">
+          {withHalf(formatDate(r.forecastStart), r.forecastStartPM, 'afternoon')} → {withHalf(formatDate(r.forecastFinish), r.forecastFinishMidday, 'midday')}
+          {r.variance !== 0 && (
+            <>
+              {' · '}
+              <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance)}</span>
+            </>
+          )}
+        </p>
+      )}
+    </Section>
+  );
+  // §7.9: in Track mode after the forecast (cancelling is a tracking action), in Plan mode above Remarks.
+  const scope = (
+    <Section key="scope" title="Scope">
+      <Segmented<ScopeChoice | ''> label="Scope" className="segmented segmented-scope" options={SCOPES} value={scopeValue(plan, result, task.id)} onChange={(v) => setScope(task.id, v === 'Original' || v === '' ? undefined : v)} />
     </Section>
   );
   const rest = [
@@ -139,12 +157,12 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
       <TextField key={task.id} label="Remarks" value={task.remarks} onSave={edit('remarks')} multiline />
     </Section>,
   ];
-  // A major task (§5.12): its roll-up, read-only, and its remarks.
+  // A major task (§5.12): its roll-up, read-only, its tasks' Scope and its remarks.
   const sections = r.summary
-    ? [<SummaryDetails key="summary" r={r} />, rest[1]]
+    ? [<SummaryDetails key="summary" r={r} />, scope, rest[1]]
     : mode === 'Plan'
-      ? [assigned, predecessors, planned, <details key="actuals" className="drawer-fold"><summary>Actual and forecast</summary>{progress}{actual}{forecast}</details>, ...rest]
-      : [progress, actual, forecast, assigned, planned, predecessors, ...rest];
+      ? [assigned, predecessors, planned, <details key="actuals" className="drawer-fold"><summary>Actual and forecast</summary>{progress}{actual}{forecast}</details>, rest[0], scope, rest[1]]
+      : [progress, actual, forecast, scope, assigned, planned, predecessors, ...rest];
 
   return (
     <aside ref={aside} className="sheet drawer" aria-label={`Task ${task.id}`} tabIndex={-1}>
@@ -179,6 +197,12 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
       </div>
     </aside>
   );
+}
+
+/** The Scope shown (§7.9): the task's; a major task's when its leaf tasks all have one, none when they differ. */
+function scopeValue(plan: Plan, result: ComputeResult, id: number): ScopeChoice | '' {
+  const scopes = new Set(leafIdsOf(plan.tasks, id).map((leaf) => result.tasks.find((t) => t.id === leaf)?.scope ?? 'Original'));
+  return scopes.size === 1 ? [...scopes][0]! : '';
 }
 
 /** Previous / next task. aria-disabled, not disabled: stepping onto the first / last row keeps the focus on the button pressed. */

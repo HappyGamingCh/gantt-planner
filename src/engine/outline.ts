@@ -64,14 +64,22 @@ export function outlineOf(tasks: readonly Pick<Task, 'id'>[], levels: readonly n
   return { summaries, leavesOf, parentOf };
 }
 
-/** §5.12: a major task's values from its leaf tasks' results. */
+/**
+ * §5.12: a major task's values from its leaf tasks' results. Cancelled tasks take no part (§5.13); when every one is
+ * cancelled the major task is Cancelled, its dates theirs.
+ */
 export function rollUp(
   task: Task,
   level: number,
-  leaves: readonly { r: TaskResult; calc: TaskCalc }[],
+  all: readonly { r: TaskResult; calc: TaskCalc }[],
   statusDate: ISODate,
   cal: Calendar,
 ): TaskResult {
+  const active = all.filter((l) => l.r.status !== 'Cancelled');
+  const cancelled = active.length === 0;
+  const leaves = cancelled ? all : active;
+  const scopes = new Set(all.map((l) => l.r.scope));
+  const scope = scopes.size === 1 ? [...scopes][0] : undefined;
   const first = <T extends string>(values: (T | undefined)[]) => values.filter((v): v is T => v !== undefined).sort()[0];
   const last = <T extends string>(values: (T | undefined)[]) => values.filter((v): v is T => v !== undefined).sort().at(-1);
   const plannedStart = first(leaves.map((l) => l.r.plannedStart))!;
@@ -99,7 +107,7 @@ export function rollUp(
   return {
     id: task.id,
     level,
-    summary: { tasks: leaves.length, actualFinish },
+    summary: { tasks: all.length, actualFinish },
     plannedStart,
     plannedDuration: milestonesOnly && plannedStart === plannedFinish ? 0 : cal.countHalves(ps, pf) / 2,
     plannedFinish,
@@ -109,8 +117,9 @@ export function rollUp(
     actualDuration,
     forecastStart: first(leaves.map((l) => l.r.forecastStart))!,
     forecastFinish,
-    variance,
-    status: taskStatus(done, variance, started),
+    variance: cancelled ? 0 : variance,
+    status: cancelled ? 'Cancelled' : taskStatus(done, variance, started),
+    ...(scope ? { scope } : {}),
     predecessorsText: task.predecessorsText,
     links: [],
     successorsText: '',

@@ -368,6 +368,20 @@ Full code audit after M5: 14 area finders (engine, Excel read/write, store, file
 - Same as M5 (a real OneDrive file: permission prompt, Excel-locked file, conflict).
 - Try FF on a copy of a real plan: a few `FF` / `FF+1` links, the arrows, a Duration change, Save, and the file in Excel.
 
+## Scope: cancelled tasks and additions · done 2026-12-18 (owner request)
+
+### Acceptance
+- [x] SPEC first (the owner agreed to `docs/proposal-cancel.md` with two changes): §2, §4.3, §4.6–§4.8, §5.6–§5.13 (new §5.13), §6, §7.5–§7.9, §8, §9.3, §11.1, §12, §15, §17 (6 decisions)
+- [x] Excel: an optional input column `Scope` (`Cancelled` / `Addition`, blank = the original plan; other words such as `cancel`, `ยกเลิก`, `added`, `เพิ่ม` read and rewritten; anything else `W_BAD_SCOPE`, kept as typed); the template has it after Remarks with a drop-down; an older file gets it only once a task has a Scope; Status `Cancelled` (grey) and a cancelled task's forecast, variance and critical cells blank; a major task's Scope is its roll-up
+- [x] Engine: a cancelled task keeps its place among the links (its successors follow it as before), placed like a task not started but never pushed by the status date and not moved by its own actuals; left out of every metric, the S-curve, progress by assignee and the project finish; never Late or critical; on the critical path it passes on its successors' late finish; no warnings about its progress or actual dates; an addition counts like any task; major tasks roll up from the tasks that count
+- [x] A plan without Scope calculates exactly as before: 6,400 random plans against the FF engine; 1,600 random plans with FF links and cancelled tasks: cancelling moves no planned date, 24,410 links hold and every linked start is as early as its links allow, and 16,646 floats equal the delay found by brute force (this found a cancelled task's late finish wrongly capped by the project finish; fixed, with a unit test)
+- [x] App: drawer Scope control (Original · Addition · Cancelled; after Forecast in Track mode, above Remarks in Plan mode; on a major task for all its tasks), one undo step in either mode; a cancelled task's progress and actual dates locked; grid row grey with the name struck through and an optional Scope column; Gantt and Print Gantt draw a dashed outline labelled "Cancelled"; KPI Tasks caption "1 cancelled · 1 added" (wrapping between parts on the report's narrow card); Filter › Scope; the report's Scope changes table
+- [x] `npm run typecheck` clean; `npm test` 77 files, 936 tests; build 1.76 MB
+- [x] `file://` in headless Chrome and Edge, 13/13 checks each on the sample: cancel #7 in the drawer (only a "Cancelled" chip, progress locked), the grid row and Status, the dashed outline with no forecast bar, the KPI one task fewer with "1 cancelled", #21 as an addition ("1 added"), Filter › Scope › Cancelled, the report's Scope changes (addition first) and #7 gone from the late tasks, Save through the handle, no network, no console errors; the FF check still 16/16; the saved file reads back with no issue or change, and Excel 365 opens it without repair with the Scope drop-down and Status "Cancelled"
+
+### Owner checks still open
+- Try Scope on a copy of a real plan: cancel a task in Track mode, mark an addition, the report, Save, and the file in Excel.
+
 ## Next, waiting for the owner (2026-12-18)
 - Duration in hours: `docs/proposal-hours.md` (decisions listed at its end). Nothing built yet.
-- Cancelled tasks: `docs/proposal-cancel.md` (decisions listed at its end). Nothing built yet.
+- ~~Cancelled tasks: `docs/proposal-cancel.md`.~~ Agreed with changes 2026-12-18; built below.

@@ -12,7 +12,7 @@ import { useFontsReady } from '../common/useFontsReady';
 import { AssigneesPage } from './AssigneesPage';
 import { AttentionPage } from './AttentionPage';
 import { GanttAppendix } from './GanttAppendix';
-import { reportEmptyNote } from './reportData';
+import { reportEmptyNote, scopeChanges } from './reportData';
 import { Page, PrintChrome } from './ReportPage';
 import { SummaryPage } from './SummaryPage';
 import './Report.css';
@@ -33,9 +33,12 @@ function ReportView({ plan, result, fileName }: { plan: Plan; result: ComputeRes
   const fontsReady = useFontsReady();
   const rows = useMemo(() => rowsOf(plan, result), [plan, result]);
   // §9.3: major tasks are not tasks in the pages' tables and counts; the Gantt appendix shows them as rows.
-  const tasks = useMemo(() => rows.filter((row) => !row.r.summary), [rows]);
+  const leaves = useMemo(() => rows.filter((row) => !row.r.summary), [rows]);
+  // §5.13: cancelled tasks count nowhere in the report; the Scope changes table lists them with the additions.
+  const tasks = useMemo(() => leaves.filter((row) => row.r.status !== 'Cancelled'), [leaves]);
+  const scoped = useMemo(() => scopeChanges(leaves), [leaves]);
   const band = { title: plan.project.name, meta: `Status date ${formatDateLong(plan.project.statusDate)}${preparedBy.trim() ? ` · Prepared by ${preparedBy.trim()}` : ''}` };
-  const emptyNote = reportEmptyNote(tasks.length, options);
+  const emptyNote = reportEmptyNote(leaves.length, options);
 
   return (
     <div className="report">
@@ -107,7 +110,7 @@ function ReportView({ plan, result, fileName }: { plan: Plan; result: ComputeRes
             )}
             {options.attention && (
               <Page band={band}>
-                <AttentionPage rows={tasks} statusDate={plan.project.statusDate} days={options.lookAheadDays} />
+                <AttentionPage rows={tasks} scoped={scoped} statusDate={plan.project.statusDate} days={options.lookAheadDays} />
               </Page>
             )}
             {options.gantt && <GanttAppendix plan={plan} rows={rows} band={band} />}

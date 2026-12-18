@@ -47,10 +47,10 @@ describe('columns — §9.4', () => {
   it('the chart keeps 380 px: the columns that would not fit are left out from the right and named', () => {
     const a4 = keys(OPTIONAL_COLUMNS, 'Plan', 'A4');
     expect(a4.keys.at(-1)).toBe('successors');
-    expect(a4.left).toEqual(['Progress', 'Actual Start', 'Actual Finish', 'Actual Duration', 'Forecast Start', 'Forecast Finish', 'Variance', 'Status', 'Critical', 'Remarks']);
+    expect(a4.left).toEqual(['Progress', 'Actual Start', 'Actual Finish', 'Actual Duration', 'Forecast Start', 'Forecast Finish', 'Variance', 'Status', 'Critical', 'Remarks', 'Scope']);
     expect(a4.width).toBeLessThanOrEqual(PAPER.A4.width - 380);
     const a3 = keys(OPTIONAL_COLUMNS, 'Plan', 'A3');
-    expect(a3.left).toEqual(['Status', 'Critical', 'Remarks']);
+    expect(a3.left).toEqual(['Status', 'Critical', 'Remarks', 'Scope']);
     expect(a3.width).toBe(1109);
   });
 });

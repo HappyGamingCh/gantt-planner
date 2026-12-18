@@ -54,7 +54,7 @@ function PrintTable({ rows, columns, tableWidth, colorBy, info }: SheetProps) {
         ))}
       </div>
       {rows.map((row) => (
-        <div key={row.task.id} className={row.r.summary ? 'print-row print-summary' : 'print-row'} style={{ height: PRINT_ROW }}>
+        <div key={row.task.id} className={['print-row', row.r.summary && 'print-summary', row.r.status === 'Cancelled' && 'print-cancelled'].filter(Boolean).join(' ')} style={{ height: PRINT_ROW }}>
           {columns.map((c) => (
             <PrintCell key={c.key} column={c} row={row} colorBy={colorBy} info={info} />
           ))}

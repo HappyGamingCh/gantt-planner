@@ -66,7 +66,7 @@ describe('Excel tables — SPEC §3.5', () => {
     expect([...unzip(bytes).keys()].filter((name) => name.includes('tables/'))).toEqual([]);
     const saved = await loadWorkbook(toArrayBuffer(bytes));
     expect(tablesOf(tasksSheet(saved))).toEqual([]);
-    expect(tasksSheet(saved).autoFilter).toBe(`A1:T${tasksSheet(wb).rowCount}`);
+    expect(tasksSheet(saved).autoFilter).toBe(`A1:U${tasksSheet(wb).rowCount}`); // the template's 20 columns and Area
     expect(taskCell(saved, 1, 'variance').note).toBeTruthy(); // the header note (legacy drawing) is still there
     const again = read(saved);
     expect(again.plan.tasks.map((t) => [t.id, t.name, t.assigned])).toEqual(first.plan.tasks.map((t) => [t.id, t.name, t.assigned]));
@@ -279,7 +279,7 @@ describe('ranges over the task rows follow them — SPEC §4.3, §4.8', () => {
     const wb = templateWith([{ ID: 1, Task: 'A', 'Planned Duration': 1 }]);
     const r = read(wb);
     r.plan.tasks[0]!.extra = { Area: 'Furnace' };
-    expect(tasksSheet(await save(wb, r)).autoFilter).toBe('A1:T1');
+    expect(tasksSheet(await save(wb, r)).autoFilter).toBe('A1:U1');
 
     const none = bareTasks(['ID', 'Task'], [[1, 'A']]);
     expect(tasksSheet(await save(none)).autoFilter).toBeFalsy();

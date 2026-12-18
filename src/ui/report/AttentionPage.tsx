@@ -1,9 +1,9 @@
-// Report page 3 (SPEC §9.3): late tasks (critical ones flagged, milestones marked), milestones, look-ahead. The
-// open-ended look-ahead comes last, so only it runs onto a following printed page.
+// Report page 3 (SPEC §9.3): late tasks (critical ones flagged, milestones marked), milestones, look-ahead, and the
+// scope changes when there are any (§5.13). The open-ended tables come last, so only they run onto another page.
 import { Diamond, Flag } from 'lucide-react';
 import type { ISODate } from '../../engine/types';
 import type { Row } from '../../store/selectors';
-import { formatDateLong, formatVariance, plural } from '../common/format';
+import { formatDate, formatDateLong, formatVariance, plural } from '../common/format';
 import { STATUS_LABEL } from '../common/status';
 import { isMilestone, lateSummary, lateTasks, lookAhead, milestones } from './reportData';
 
@@ -12,7 +12,8 @@ const variance = (v: number) => <span className={v > 0 ? 'text-late' : v < 0 ? '
 const progress = (row: Row) => (isMilestone(row) ? '—' : `${row.r.progress}%`);
 const statusCell = ({ r }: Row) => <td className={r.status === 'Late' ? 'nowrap text-late' : 'nowrap'}>{STATUS_LABEL[r.status]}</td>;
 
-export function AttentionPage({ rows, statusDate, days }: { rows: Row[]; statusDate: ISODate; days: number }) {
+/** `rows`: the tasks that count (cancelled ones left out); `scoped`: the additions and cancelled tasks (§5.13). */
+export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: Row[]; scoped?: Row[]; statusDate: ISODate; days: number }) {
   const late = lateTasks(rows);
   const ahead = lookAhead(rows, statusDate, days);
   const ms = milestones(rows);
@@ -128,6 +129,41 @@ export function AttentionPage({ rows, statusDate, days }: { rows: Row[]; statusD
             ))}
           </tbody>
         </table>
+      )}
+
+      {scoped.length > 0 && (
+        <>
+          <h3>Scope changes</h3>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th className="num">ID</th>
+                <th>Task</th>
+                <th>Scope</th>
+                <th>Planned Start</th>
+                <th>Planned Finish</th>
+                <th className="num">Progress</th>
+                <th>Remarks</th>
+              </tr>
+            </thead>
+            <tbody>
+              {scoped.map((row) => (
+                <tr key={row.task.id}>
+                  <td className="num">{row.task.id}</td>
+                  <td>
+                    {isMilestone(row) && <MilestoneMark />}
+                    {row.task.name}
+                  </td>
+                  <td className="nowrap">{row.r.scope}</td>
+                  <td className="date">{formatDate(row.r.plannedStart)}</td>
+                  <td className="date">{formatDate(row.r.plannedFinish)}</td>
+                  <td className="num">{progress(row)}</td>
+                  <td className="remarks">{row.task.remarks}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
       )}
     </>
   );

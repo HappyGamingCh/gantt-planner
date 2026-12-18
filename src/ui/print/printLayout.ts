@@ -65,6 +65,7 @@ const WIDTH: Record<ColumnKey, number> = {
   status: 66,
   critical: 46,
   remarks: 160,
+  scope: 66,
 };
 const RIGHT: readonly Column['key'][] = ['id', 'duration', 'progress', 'actualDuration', 'variance'];
 
@@ -112,9 +113,9 @@ export function cellText(key: ColumnKey, { task, r }: Row): string {
     case 'actualDuration':
       return r.actualDuration === undefined ? '' : formatDays(r.actualDuration);
     case 'forecastStart':
-      return formatDate(r.forecastStart);
+      return r.status === 'Cancelled' ? '' : formatDate(r.forecastStart); // no forecast (§5.13)
     case 'forecastFinish':
-      return formatDate(r.forecastFinish);
+      return r.status === 'Cancelled' ? '' : formatDate(r.forecastFinish);
     case 'variance':
       return formatVariance(r.variance);
     case 'status':
@@ -123,6 +124,8 @@ export function cellText(key: ColumnKey, { task, r }: Row): string {
       return r.critical ? 'Yes' : '';
     case 'remarks':
       return task.remarks.replace(/\s*\n\s*/g, ' ');
+    case 'scope':
+      return r.scope ?? '';
   }
 }
 

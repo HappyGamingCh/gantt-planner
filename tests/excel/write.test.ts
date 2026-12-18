@@ -64,7 +64,7 @@ describe('round trip — SPEC §12', () => {
     const after = findSheet(saved, 'Site notes')!;
     expect({ values: after.getSheetValues(), font: after.getCell('A1').font }).toEqual(before);
     expect(after.getColumn(1).width).toBe(30);
-    expect(tasksSheet(saved).getCell(26, 20).value).toBe('Initial work'); // task 1's Area, now in the last row
+    expect(tasksSheet(saved).getCell(26, 21).value).toBe('Initial work'); // task 1's Area, now in the last row (Scope is T)
     expect(read(saved).plan.tasks.at(-1)).toMatchObject({ id: 1, extra: { Area: 'Initial work' } });
   });
 });
@@ -167,8 +167,8 @@ describe('missing parts — SPEC §4.1, §4.8', () => {
     r.plan.tasks[0]!.extra = { 'Cost code': 'CC-1' };
     const saved = await save(wb, r);
     const ws = tasksSheet(saved);
-    // Level is added only once a row is below Level 1 (§4.8).
-    const rest = TASK_COLUMNS.filter((c) => c.field !== 'id' && c.field !== 'name' && c.field !== 'level');
+    // Level is added only once a row is below Level 1, Scope once a task has one (§4.8).
+    const rest = TASK_COLUMNS.filter((c) => c.field !== 'id' && c.field !== 'name' && c.field !== 'level' && c.field !== 'scope');
     expect(ws.getRow(1).values).toEqual([undefined, 'ID', 'Task', ...rest.map((c) => c.header), 'Cost code']);
     const variance = ws.getCell(1, 2 + rest.findIndex((c) => c.field === 'variance') + 1);
     expect(variance).toMatchObject({ note: CALC_NOTE, font: { italic: true } });

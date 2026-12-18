@@ -53,6 +53,7 @@ export const OPTIONAL_COLUMNS = [
   'status',
   'critical',
   'remarks',
+  'scope',
 ] as const;
 export type ColumnKey = (typeof OPTIONAL_COLUMNS)[number];
 

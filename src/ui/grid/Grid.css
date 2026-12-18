@@ -274,6 +274,29 @@
   color: var(--text-2);
 }
 
+/* §5.13: a cancelled task is an outline with nothing inside, as on the Gantt; an addition is work like any other. */
+.status-chip.st-cancelled {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-3);
+  outline: 1px dashed var(--idle);
+  outline-offset: -1px;
+}
+
+.status-chip.st-addition {
+  background: var(--accent-softer);
+  color: var(--accent-text);
+}
+
+/* A cancelled task's row (§7.7): grey text, the name struck through. Its cells stay readable (--text-3). */
+.grid-row.row-cancelled .cell {
+  color: var(--text-3);
+}
+
+.grid-row.row-cancelled .task-name:not(.task-summary) {
+  text-decoration: line-through;
+}
+
 .progress-cell {
   display: inline-flex;
   align-items: center;
@@ -316,6 +339,10 @@
 
 .mini-fill.st-idle {
   background: var(--idle);
+}
+
+.mini-fill.st-cancelled {
+  background: var(--text-disabled);
 }
 
 /* Editing (M3). The active cell shows where the keyboard is; until there is one, the grid itself shows focus. */

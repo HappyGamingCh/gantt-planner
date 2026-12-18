@@ -79,6 +79,15 @@
   white-space: nowrap;
 }
 
+/* The Tasks caption (§7.5) wraps between its parts rather than cutting "1 added" off a narrow card */
+.kpi-caption-parts {
+  white-space: normal;
+}
+
+.kpi-nowrap {
+  white-space: nowrap;
+}
+
 /* One status language: pills (soft fill + strong text). The "on time" chip stays neutral (no state class). */
 .kpi-state,
 .kpi-chip {

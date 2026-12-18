@@ -27,9 +27,11 @@ export interface Task {
   isNewThisSession?: boolean;
   extra: Record<string, unknown>; // unknown Excel columns (opaque to the engine)
   /** Fields whose cell text couldn't be read at load: Save writes that text back until the user sets the field (§4.8). */
-  unparsed?: readonly ('plannedStart' | 'plannedDuration' | 'level')[];
+  unparsed?: readonly ('plannedStart' | 'plannedDuration' | 'level' | 'scope')[];
   /** Outline depth 1–8 (§5.12); undefined = blank (a file without the Level column: every row is Level 1). */
   level?: number;
+  /** Against the agreed plan (§5.13): work added later, or planned work that won't be done; undefined = original plan. */
+  scope?: Scope;
   /** The Excel row it was read from; opaque outside the Excel layer, whose writer keeps the row's formatting. */
   source?: unknown;
 }
@@ -67,7 +69,10 @@ export interface Plan {
   holidays: Holiday[];
 }
 
-export type Status = 'Not Started' | 'In Progress' | 'Late' | 'Completed';
+export type Status = 'Not Started' | 'In Progress' | 'Late' | 'Completed' | 'Cancelled';
+
+/** A task's Scope (§5.13). */
+export type Scope = 'Cancelled' | 'Addition';
 
 export interface TaskResult {
   id: number;
@@ -90,6 +95,8 @@ export interface TaskResult {
   forecastFinishMidday?: boolean;
   variance: number;
   status: Status;
+  /** §5.13: the task's own; a major task's when every leaf task has it. */
+  scope?: Scope;
   predecessorsText: string; // canonical notation, or the original text if any token has an issue
   links: Link[]; // links used for calculation (valid, not part of a cycle)
   successorsText: string;
@@ -138,6 +145,7 @@ export type IssueCode =
   | 'W_COLUMNS_NOT_FOUND'
   | 'W_HOLIDAYS_NO_HEADER'
   | 'W_BAD_WORKING_DAYS'
+  | 'W_BAD_SCOPE'
   | 'W_RESOURCES_NO_HEADER'
   | 'W_DATE_TOO_LARGE'
   | 'E_SUMMARY_LINK'
@@ -181,6 +189,8 @@ export interface ProjectSummary {
   weekPlannedDelta: number;
   counts: { completed: number; inProgress: number; notStarted: number; late: number; total: number }; // milestones excluded
   milestones: { done: number; total: number };
+  /** §5.13: non-milestone tasks that are cancelled (left out of everything above) and that are additions. */
+  scope: { cancelled: number; added: number };
 }
 
 export interface AssigneeSummary {

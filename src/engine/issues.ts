@@ -6,6 +6,7 @@ const CATALOG: Record<IssueCode, { severity: Issue['severity']; message: string 
   E_CYCLE: { severity: 'error', message: 'Circular dependency: {ids}' },
   E_BAD_LINK: { severity: 'error', message: 'Task {id}: "{token}" is not valid predecessor notation' },
   E_UNSUPPORTED_LINK: { severity: 'error', message: 'Task {id}: SF links are not supported yet' },
+  W_BAD_SCOPE: { severity: 'warning', message: 'Task {id}: "{text}" in Scope is not Cancelled or Addition' },
   E_MISSING_PRED: { severity: 'error', message: 'Task {id}: predecessor {pid} does not exist' },
   E_SELF_LINK: { severity: 'error', message: 'Task {id} cannot depend on itself' },
   W_DUP_LINK: { severity: 'warning', message: 'Task {id}: predecessor {pid} is listed more than once' },

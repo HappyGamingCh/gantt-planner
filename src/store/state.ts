@@ -1,7 +1,7 @@
 // App state shape (SPEC §3.3) and the reset applied when a plan closes or another opens: types, NO_FILTERS and
 // CLOSED. The store itself and the view actions are in store.ts.
 import type { ColorBy, ColumnKey, Density, Paper, ReportOptions, Zoom } from '../config';
-import type { Change, ComputeResult, Issue, Plan, Status } from '../engine/types';
+import type { Change, ComputeResult, Issue, Plan, Scope, Status } from '../engine/types';
 import type { Workbook } from '../excel/exceljs';
 import type { TasksLayout } from '../excel/read';
 import type { GridWidth } from './prefs';
@@ -43,13 +43,17 @@ export interface Toast {
   action?: { label: string; run: () => void };
 }
 
+/** The Filter's Scope choices (§7.6): a task in the original plan, an addition, a cancelled task (§5.13). */
+export type ScopeChoice = 'Original' | Scope;
+
 export interface Filters {
   text: string;
   assignees: string[];
   statuses: Status[];
+  scopes: ScopeChoice[];
 }
 
-export const NO_FILTERS: Filters = { text: '', assignees: [], statuses: [] };
+export const NO_FILTERS: Filters = { text: '', assignees: [], statuses: [], scopes: [] };
 
 /** A problem the reader found at open. */
 export interface ReadIssue extends Issue {
