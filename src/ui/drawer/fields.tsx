@@ -59,7 +59,8 @@ export function TextField({ label, value, onSave, multiline, autoFocus, required
 
 /**
  * A date input (1950–2199; a half-typed date is never saved), or the date in a static box when it can't be changed
- * here — `hint` says why, `linked` adds the link icon of a start set by predecessors. `required` is the message shown
+ * here — `hint` says why, `linked` adds the link icon of a date set by predecessors (a linked start, the finish of a
+ * task with an FF link). `required` is the message shown
  * when the date is cleared, for a date that can't be blank. `half` marks a start in the afternoon or a finish at midday
  * after the label (§7.9); a typed date starts in the morning.
  */

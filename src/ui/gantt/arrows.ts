@@ -8,13 +8,17 @@ export const LINK_GAP = 8; // horizontal run before turning (SPEC §7.8)
 const RADIUS = 3;
 
 /**
- * Path from a predecessor to a successor's start. FS leaves the bar end to the right, SS leaves the bar start to
- * the left; when the successor starts too early for a straight elbow, the line detours between the rows.
+ * Path from a predecessor to a successor's start, or to its end for FF. FS leaves the bar end to the right, SS leaves
+ * the bar start to the left, FF leaves the bar end and comes back into the successor's end from the right; when an FS
+ * successor starts too early for a straight elbow, the line detours between the rows.
  */
-export function linkPath(type: 'FS' | 'SS', from: Point, to: Point, rowHeight: number): string {
+export function linkPath(type: 'FS' | 'SS' | 'FF', from: Point, to: Point, rowHeight: number): string {
   let points: Point[];
   if (type === 'SS') {
     const x = Math.min(from.x, to.x) - LINK_GAP;
+    points = [from, { x, y: from.y }, { x, y: to.y }, to];
+  } else if (type === 'FF') {
+    const x = Math.max(from.x, to.x) + LINK_GAP;
     points = [from, { x, y: from.y }, { x, y: to.y }, to];
   } else if (to.x >= from.x + 2 * LINK_GAP) {
     const x = from.x + LINK_GAP;
@@ -28,9 +32,9 @@ export function linkPath(type: 'FS' | 'SS', from: Point, to: Point, rowHeight: n
   return rounded(points);
 }
 
-/** Arrowhead pointing right, its tip at `to`. */
-export function arrowHead(to: Point): string {
-  return `M${r(to.x)},${r(to.y)} l-4,-3 v6 z`;
+/** Arrowhead pointing right (into a bar's start), or left (into a bar's end, FF), its tip at `to`. */
+export function arrowHead(to: Point, left = false): string {
+  return `M${r(to.x)},${r(to.y)} l${left ? 4 : -4},-3 v6 z`;
 }
 
 const r = (n: number) => Math.round(n * 10) / 10;

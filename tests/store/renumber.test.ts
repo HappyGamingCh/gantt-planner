@@ -11,17 +11,17 @@ const plan = (...tasks: Plan['tasks']): Plan => ({ project: makeProject(), tasks
 const errors = () => state().result!.issues.flatMap((i) => (i.severity === 'error' ? [i.code] : []));
 
 describe('Renumber keeps every reference meaning the same task — SPEC §8', () => {
-  it('rewrites the ID of an FF/SF link too, keeping the rest as typed', () => {
-    load(plan(makeTask(10), makeTask(20), makeTask(30, { predecessorsText: '20FF+1, 10' })));
+  it('rewrites the ID of an SF link too, keeping the rest as typed', () => {
+    load(plan(makeTask(10), makeTask(20), makeTask(30, { predecessorsText: '20SF+1, 10' })));
     const start = result(30).plannedStart;
     renumber();
-    expect(task(3).predecessorsText).toBe('2FF+1, 1');
+    expect(task(3).predecessorsText).toBe('2SF+1, 1');
     expect(result(3).plannedStart).toBe(start);
     expect(errors()).toEqual(['E_UNSUPPORTED_LINK']);
   });
 
   it('is refused while a predecessor names a missing task: it could become another task’s number', () => {
-    load(plan(makeTask(10), makeTask(20), makeTask(30, { predecessorsText: '20, 2' }), makeTask(40, { predecessorsText: '7FF' })));
+    load(plan(makeTask(10), makeTask(20), makeTask(30, { predecessorsText: '20, 2' }), makeTask(40, { predecessorsText: '7SF' })));
     askRenumber();
     expect(state().dialog).toBeNull();
     expect(state().toast).toMatchObject({ message: 'Fix the predecessors of tasks 30, 40 first — Renumber would change what they point to', action: { label: 'Review' } });

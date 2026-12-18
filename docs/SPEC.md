@@ -22,7 +22,7 @@ Gantt Planner is a lightweight, offline, single-file web app — a simplified MS
 5. **Clean and modern.** Calm, uncluttered, few colors; color only where it carries meaning.
 
 ### 1.2 Non-goals (v1)
-- FF and SF dependencies (only FS and SS)
+- SF dependencies (only FS, SS and FF)
 - Weighted progress (manhours, cost) — every task counts equally
 - Simultaneous multi-user editing, user accounts, permissions
 - Resource leveling, cost tracking, hour-level scheduling, multiple calendars
@@ -45,7 +45,7 @@ Gantt Planner is a lightweight, offline, single-file web app — a simplified MS
 | Variance (d) | Working days (in steps of 0.5) between Planned Finish and Actual/Forecast Finish. Positive = late |
 | Variance (pts) | Actual % − planned % at the status date, in percentage points (shown to 0.1). Negative = behind |
 | SPI | Schedule performance index = actual % ÷ planned %; below 1 = behind plan |
-| FS / SS | Link types: finish-to-start (starts after the predecessor finishes) / start-to-start (can start once the predecessor starts) |
+| FS / SS / FF | Link types: finish-to-start (starts after the predecessor finishes) / start-to-start (can start once the predecessor starts) / finish-to-finish (can finish once the predecessor finishes) |
 | Lag | Working days added to a link, in steps of 0.5; negative = lead (overlap) |
 | Milestone | A task with Planned Duration = 0 |
 | Major task | A row that groups the rows under it, like a summary task in MS Project: the rows below it with a deeper Level are its tasks. Its dates, duration and progress are calculated from them (§5.12) |
@@ -212,7 +212,7 @@ No `Date` header in row 1 (a renamed header, or a title row above it) while the 
 Short, plain English:
 1. This file is the data for Gantt Planner. Open `gantt-planner.html` and click **Open** to use it.
 2. You may edit dark-header columns in Excel. Grey-header columns are calculated and will be overwritten.
-3. Predecessors notation: `3` (finish-to-start), `3SS` (start-to-start), `3+2` or `3FS+2` (2-day lag), `3SS-1` (1-day lead), `3+0.5` (half a day). Separate with a comma and a space (`3, 120`).
+3. Predecessors notation: `3` (finish-to-start), `3SS` (start-to-start), `3FF` (finish-to-finish), `3+2` or `3FS+2` (2-day lag), `3SS-1` (1-day lead), `3+0.5` (half a day). Separate with a comma and a space (`3, 120`).
 4. Tasks with predecessors get their Planned Start calculated. To delay a task, add lag (e.g. `3+5`).
 5. Planned Duration wins over Planned Finish when they disagree. Durations and lags may be half days (`0.5`, `1.5`). A start in the afternoon or a finish at midday is stored as the time 12:00 in the date (Excel shows only the date).
 6. Gantt Planner can't keep charts, pivot tables, text boxes, shapes, sparklines or Excel tables anywhere in this file: saving removes them (a table's cells stay, as a normal range). Please don't add images, formulas or merged cells to the `Tasks` sheet.
@@ -289,15 +289,15 @@ Date arithmetic clamps its results to the years 0100–9999, so an absurd span g
 list  := item ( ("," | ";" | line break) item )*
 item  := ID [TYPE] [LAG]          whitespace between ID, TYPE and LAG ignored, case-insensitive
 ID    := digits
-TYPE  := "FS" | "SS"              default FS
+TYPE  := "FS" | "SS" | "FF"       default FS
 LAG   := ("+" | "-") number ["d"] working days in steps of 0.5 (digits, or digits ".5" / ".0");
                                   negative = lead; at most 3650 (MAX_DAYS)
 ```
-Examples: `3` → FS lag 0 · `3+2` → FS lag 2 · `3FS+2` → FS lag 2 · `5SS` → SS lag 0 · `5ss-1d` → SS lag −1 · `3 SS + 2` → SS lag 2 · `3+0.5` → FS lag 0.5 (half a day) · `5SS-1.5d` → SS lag −1.5 · `3, 5SS+2` · `3` and `4` on two lines of one cell (Alt+Enter) → `3, 4`.
+Examples: `3` → FS lag 0 · `3+2` → FS lag 2 · `3FS+2` → FS lag 2 · `5SS` → SS lag 0 · `5ss-1d` → SS lag −1 · `3 SS + 2` → SS lag 2 · `3+0.5` → FS lag 0.5 (half a day) · `5SS-1.5d` → SS lag −1.5 · `4FF` → FF lag 0 · `4ff+1` → FF lag 1 · `3, 5SS+2` · `3` and `4` on two lines of one cell (Alt+Enter) → `3, 4`.
 
-**Canonical output** (keeps the user's order): FS lag 0 → `3` · FS lag ≠ 0 → `3FS+2`, `3FS+0.5` · SS lag 0 → `5SS` · SS lag ≠ 0 → `5SS-1`; joined with `, `.
+**Canonical output** (keeps the user's order): FS lag 0 → `3` · FS lag ≠ 0 → `3FS+2`, `3FS+0.5` · SS lag 0 → `5SS` · SS lag ≠ 0 → `5SS-1` · FF lag 0 → `4FF` · FF lag ≠ 0 → `4FF+1`; joined with `, `.
 
-**Errors** (issue + token ignored for calculation): invalid token — including whitespace between two numbers (`3 4` is never read as `34`; write `3, 4`) a lag that isn't a whole number of half days (`3+0.3`, `3+.25`) and a lag beyond ±3650 working days; `FF`/`SF` ("not supported in v1"); reference to a missing ID; self-reference; duplicate link to the same predecessor (keep first; warning `W_DUP_LINK`). Empty items (e.g. a trailing comma) are ignored silently. If any token has one of these issues, the cell text is written back unchanged; otherwise it is written in canonical form. Links inside a cycle are valid notation: their text is canonicalized and they are only ignored for calculation (§5.3).
+**Errors** (issue + token ignored for calculation): invalid token — including whitespace between two numbers (`3 4` is never read as `34`; write `3, 4`) a lag that isn't a whole number of half days (`3+0.3`, `3+.25`) and a lag beyond ±3650 working days; `SF` ("not supported"); reference to a missing ID; self-reference; duplicate link to the same predecessor (keep first; warning `W_DUP_LINK`). Empty items (e.g. a trailing comma) are ignored silently. If any token has one of these issues, the cell text is written back unchanged; otherwise it is written in canonical form. Links inside a cycle are valid notation: their text is canonicalized and they are only ignored for calculation (§5.3).
 
 **Successors** are derived: for task T, list every task S that links to T, formatted from S's link (e.g. `5, 7SS+2`), sorted by S's row order.
 
@@ -327,6 +327,7 @@ Every value that differs from the file is recorded as `Change { taskId, field, f
    - Has valid links → `PS = max(linkStart(link))` over its links, where
      - FS: `addHalves(pred.PF, gap + 2 × lag)`; `gap = 1` (the next half: the morning after a predecessor that finishes at the end of a day, the afternoon after one that finishes at midday), except `gap = 0` when this task is a milestone (it sits at the end of its predecessor's finish day) or when the predecessor is a **start milestone**: a milestone with no predecessors, or whose predecessors are all start milestones (it sits at the start of its day, e.g. "Shutdown"). So `A → milestone → B` starts B on the same day as `A → B`.
      - SS: `addHalves(pred.PS, 2 × lag)`
+     - FF: the task finishes no earlier than `addHalves(pred.PF, 2 × lag)` — the half its predecessor finishes in, plus the lag; from a start milestone, which sits at the start of its half, one half earlier (`addHalves(pred.PF, 2 × lag − 1)`) — so it starts at `addHalves(that half, −(2 × PD − 1))` (see "FF links" below). Into a milestone FF works as FS: a milestone has no length.
      - A blank Planned Duration counts as non-milestone here.
      - If the file had a different PS → `corrected` ("Driven by predecessors — use lag to delay").
    - Root task → `PS = snapHalf(user PS ?? Project Start)`: the morning of that day, or its afternoon when the Planned Start cell holds 12:00 (§4.7) or the bar was dragged there (§7.8); a non-working day moves to the next working morning → `corrected` ("Moved to next working day"). Typing a Planned Start in the app starts the task in the morning.
@@ -335,9 +336,13 @@ Every value that differs from the file is recorded as `Change { taskId, field, f
 
 **Milestones in halves.** A milestone has no length; where it sits keeps the whole-day rules exactly. A start milestone sits at the start of its half (PS = PF). Any other milestone sits at the end of its finish half PF: the latest of an FS link's `addHalves(pred.PF, 2 × lag)` (so after a task that finishes at midday it sits at midday) and, for an SS link or an FS link from a start milestone, the end of that link's day (as before, an SS milestone sits at the end of its day); its PS is the morning of that day, which its SS successors count from. In Track mode a stored milestone keeps its stored PS and PF; Planned Finish 12:00 places it at midday.
 
+**FF links.** An FF link places its task from the finish, so the task's duration comes first: PS is the latest of the starts its FS and SS links give and, for each FF link, the start that makes it finish in that link's half. A blank Planned Duration (step 2) is derived from the start its FS and SS links give — with FF links only, from its own Planned Start or the Project Start, as a root task's would be — before the FF links place it. No link keeps a task from starting before the Project Start (a long task FF after a short one starts before it, as a lead can).
+
 Example (2026): PS Mon 2 Nov, PD 5 → PF Fri 6 Nov. Successor with `FS` → PS Sat 7 Nov. Successor with `SS+2` → PS Wed 4 Nov. A milestone with `FS` after the first task → Fri 6 Nov, and a task with `FS` after that milestone → Sat 7 Nov. A start milestone on Mon 2 Nov → its `FS` successors start Mon 2 Nov.
 
 Half days: A, PD 0.5, PS Mon 2 Nov morning → PF Mon 2 Nov (midday). B, PD 0.5, `FS` after A → Mon 2 Nov afternoon to the end of that day; C, PD 1, `FS` after B → Tue 3 Nov. D, PD 1.5 from Mon 2 Nov → PF Tue 3 Nov midday; its `FS` successor starts Tue 3 Nov in the afternoon; `3+0.5` after D → Wed 4 Nov morning. A milestone `FS` after A → Mon 2 Nov at midday, and a task `FS` after that milestone starts Mon 2 Nov in the afternoon.
+
+FF: E, PD 3, PS Mon 2 Nov → PF Wed 4 Nov. F, PD 2, `FF` after E → Tue 3 Nov to Wed 4 Nov (it finishes with E); with `FF+1` → Wed 4 Nov to Thu 5 Nov. G, PD 0.5, `FF` after E → Wed 4 Nov afternoon. H, PD 2, `FF` after A (which finishes at midday) → Sat 31 Oct afternoon to Mon 2 Nov midday. A milestone `FF` after E → Wed 4 Nov, as with `FS`.
 
 ### 5.5 Actual rules
 | Situation | Behaviour |
@@ -364,14 +369,15 @@ Let `R = nextWorkday(SD)` (its morning). Process in topological order, in halves
 | Task state | Forecast Start (FS′) | Forecast Finish (FF′) |
 |---|---|---|
 | Completed (AF set, or treated as completed) | AS (morning) | AF (end of day) |
-| In progress (AS set, no AF) | AS (morning) | `addHalves(R, remaining − 1)`, `remaining` in halves = `PD × (100 − Progress) / 100` rounded up to a whole day (`2 × max(1, ceil(PD × (100 − Progress) / 100))`) when PD is a whole number, to half a day (`max(1, ceil(2 × PD × (100 − Progress) / 100))`) when PD has a half; from a future Actual Start instead of R when there is one |
+| In progress (AS set, no AF) | AS (morning) | `addHalves(R, remaining − 1)`, `remaining` in halves = `PD × (100 − Progress) / 100` rounded up to a whole day (`2 × max(1, ceil(PD × (100 − Progress) / 100))`) when PD is a whole number, to half a day (`max(1, ceil(2 × PD × (100 − Progress) / 100))`) when PD has a half; from a future Actual Start instead of R when there is one; no earlier than its FF links allow (below) |
 | Not started | `max(snapHalf(PS), R, constraints)` | `PD > 0 ? addHalves(FS′, 2 × PD − 1) : FS′` (milestones as §5.4) |
 
 Constraints for not-started tasks, from each predecessor's forecast:
 - FS: `addHalves(pred.FF′, gap + 2 × lag)` (gap as in §5.4)
 - SS: `addHalves(pred.FS′, 2 × lag)`
+- FF: finish no earlier than `addHalves(pred.FF′, 2 × lag)` (from a start milestone one half earlier, as §5.4), so FS′ no earlier than `addHalves(that half, −(2 × PD − 1))`; into a milestone as FS
 
-In-progress tasks are not moved by predecessors (they already started).
+In-progress tasks are not moved by predecessors (they already started), except by FF: an FF link isn't met until the task finishes, so its FF′ is no earlier than the half the link allows (the remaining work stretches to it).
 
 ### 5.7 Status & variance
 - `finishRef = AF ?? FF′`
@@ -415,7 +421,7 @@ Project value = mean over non-milestone tasks. `forecast(SD) = actual(SD)` so th
 ### 5.10 Critical path (M5)
 On the forecast network of tasks that are not completed:
 - In halves (§5.1), milestones placed as in §5.4. Backward pass from the project forecast finish: for tasks without successors `LF = project forecast finish`; `LS = addHalves(LF, −(2 × PD − 1))` (milestones: `LS = LF`, an end milestone's LS being that day's morning).
-- For each link: FS → `pred.LF ≤ addHalves(succ.LS, −(gap + 2 × lag))` (into a milestone: from its LF); SS (only while the predecessor has not started) → `pred.LS ≤ addHalves(succ.LS, −2 × lag)`, then `pred.LF = addHalves(pred.LS, 2 × PD − 1)`. Take the minimum. A started predecessor has met its SS links: its start is an actual, and §5.6 never moves an SS successor by the predecessor's finish.
+- For each link: FS → `pred.LF ≤ addHalves(succ.LS, −(gap + 2 × lag))` (into a milestone: from its LF); SS (only while the predecessor has not started) → `pred.LS ≤ addHalves(succ.LS, −2 × lag)`, then `pred.LF = addHalves(pred.LS, 2 × PD − 1)`; FF → `pred.LF ≤ addHalves(succ.LF, −2 × lag)` (a start-milestone predecessor one half later; into a milestone as FS). Take the minimum. A started predecessor has met its SS links: its start is an actual, and §5.6 never moves an SS successor by the predecessor's finish.
 - `Total float = halfDiff(FF′, LF) / 2`. **Critical = not completed and float ≤ 0.**
 
 ### 5.11 Issue catalog
@@ -424,7 +430,7 @@ On the forecast network of tasks that are not completed:
 | E_DUP_ID | error | ID {id} is used more than once; row {n} got ID {new} | — |
 | E_CYCLE | error | Circular dependency: {ids} | — |
 | E_BAD_LINK | error | Task {id}: "{token}" is not valid predecessor notation | — |
-| E_UNSUPPORTED_LINK | error | Task {id}: FF/SF links are not supported yet | — |
+| E_UNSUPPORTED_LINK | error | Task {id}: SF links are not supported yet | — |
 | E_MISSING_PRED | error | Task {id}: predecessor {pid} does not exist | Remove link |
 | E_SELF_LINK | error | Task {id} cannot depend on itself | Remove link |
 | W_DUP_LINK | warning | Task {id}: predecessor {pid} is listed more than once | — |
@@ -691,7 +697,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
   - Forecast Finish: red when later than planned.
   - Variance: `+3d` red, `−1d` green, `—` muted.
   - Calculated cells: `--text-2`, not editable, tooltip "Calculated".
-  - Plan mode Start on a task with predecessors: link icon + tooltip "Set by predecessors — add lag to delay".
+  - Plan mode Start on a task with predecessors: link icon + tooltip "Set by predecessors — add lag to delay". Plan mode Finish on a task with an FF link: link icon + tooltip "Set by predecessors — change Duration, or add lag to delay."
 - **Editing**: click selects a cell; Enter / F2 / double-click / typing starts editing (`/` and `?` are shortcuts, not typing: press Enter or F2 first to type them); on the ID or a calculated cell, Enter / F2 / double-click opens the drawer instead; Enter commits and moves down; Tab commits and moves right; Esc cancels. Leaving a cell by clicking another control commits the edit and leaves the focus on that control.
   - Text: inline input. Remarks keep their line breaks: Alt+Enter (as in Excel) or Shift+Enter adds one, and a remark with several lines opens over the rows below.
   - Numbers (Duration): inline input with validation — working days in steps of 0.5, 0–3650. Another decimal is rounded to the nearest half day (a note under the cell says so before it is saved); text, a negative number or more than 3650 shows a red message under the cell, and Enter/Tab keep the editor open. Leaving the cell with such a value keeps the old one (toast).
@@ -720,10 +726,10 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - **Major-task bars:** 8 px bar across its tasks (PS→PF in Plan mode, FS′→FF′ in Track mode) with 4 px downward end caps, in `--summary`; in Track mode the done part is solid `--summary` and the rest `--summary-soft` with a 1 px `--summary` border, over the 4 px baseline. Label in Track mode: `62%` (Late adds ` · +3d` in red); none in Plan mode. Not draggable; no critical outline.
 - **Weekends:** a Saturday or Sunday the project works (§2) is marked so the week reads at a glance (one it doesn't work is a non-working day, above): in the timeline's day numbers its cell is `--weekend` with the number in `--weekend-text` (a holiday's grey wins), and whenever a day is at least 12 px wide (Day, Week, Fit at 12 px/day or more, the report's Gantt appendix) the chart body tints its column `--weekend-col` (multiply, like holidays), under the holiday columns and the grid lines.
 - **Milestones:** 12 px diamond (`--text` in Plan, status color in Track; a Not started milestone is hollow: white with a 1.5 px `--idle` outline, also in the report's Gantt appendix) with the date as label.
-- **Dependency arrows:** 1.25 px `--arrow`, rounded elbows, 4 px arrowheads. FS: from bar end → right 8 px → vertical → into successor start. SS: from bar start → left 8 px → vertical → into successor start. Plan mode draws every arrow; on hover/select of a task, its arrows turn `--accent` and other arrows dim to 40%. Track mode draws only the hovered or selected task's arrows (to its predecessors and successors), in `--accent`, between the forecast/actual bars. Bar labels start past the 8 px run, so an arrow never crosses their first letter.
+- **Dependency arrows:** 1.25 px `--arrow`, rounded elbows, 4 px arrowheads. FS: from bar end → right 8 px → vertical → into successor start. SS: from bar start → left 8 px → vertical → into successor start. FF: from bar end → right to 8 px past the later of the two ends → vertical → into the successor's end from the right (the arrowhead points left); into a milestone it is drawn as FS. Plan mode draws every arrow; on hover/select of a task, its arrows turn `--accent` and other arrows dim to 40%. Track mode draws only the hovered or selected task's arrows (to its predecessors and successors), in `--accent`, between the forecast/actual bars. Bar labels start past the 8 px run, so an arrow never crosses their first letter.
 - **Critical path** (M5, toggle): critical bars get a 2 px `--late` outline 2 px clear of the bar (a milestone's ring diamond is 4.5 px larger on each axis), and their arrows turn red.
 - **Interactions:** hover → tooltip card (name, assignees, planned dates, forecast/actual dates, progress, variance; a start in the afternoon reads "3 Nov 2026 afternoon", a finish at midday "4 Nov 2026 midday"), hidden by Esc until the pointer leaves the bar; click → select row (synced with grid); double-click → open drawer. On load and on a mode switch, scroll horizontally to SD (Track) or project start (Plan). Changing zoom keeps the date at the centre of the chart in view; when the previous zoom had nothing to scroll (e.g. Fit), it scrolls to SD / project start. Jumping to a task (Issues panel, successor links) scrolls to its bar as the mode draws it: the planned bar in Plan mode, the forecast/actual bar in Track.
-- **Drag (M5, Plan mode only):** drag a root task's bar to move Planned Start; drag the right edge of any bar to change Planned Duration. Snap to half working days while the timeline shows single days (Day zoom, or Fit at 20 px a day or more), to whole working days otherwise (Week, Month): a move keeps the bar's length, a resize keeps at least half a day. Show a ghost bar and date tooltip while dragging; near the left or right edge of the Gantt pane the chart scrolls by itself.
+- **Drag (M5, Plan mode only):** drag a root task's bar to move Planned Start; drag the right edge of a bar to change Planned Duration, except on a task with an FF link, whose finish its predecessor sets (the tooltip says "Finish set by predecessors — change Duration, or add lag to delay"). Snap to half working days while the timeline shows single days (Day zoom, or Fit at 20 px a day or more), to whole working days otherwise (Week, Month): a move keeps the bar's length, a resize keeps at least half a day. Show a ghost bar and date tooltip while dragging; near the left or right edge of the Gantt pane the chart scrolls by itself.
 
 ### 7.9 Task drawer
 ```
@@ -760,9 +766,9 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - Half days: a Planned Start in the afternoon adds "· afternoon" to the field's label ("Start · afternoon"), a Planned Finish at midday "· midday"; the Forecast line adds "afternoon" / "midday" after its dates (the grid shows the date only). Duration takes steps of 0.5.
 - Forecast (read-only): Forecast Start → Forecast Finish, then ` · +Nd` (red, late) or ` · −Nd` (green, early) when the variance is not 0. On time, the line ends at the finish date (no "—").
 - Sections follow the mode: Plan mode shows Planned first and collapses Actual/Forecast; Track mode shows Progress/Actual first and shows Planned read-only (lock icon).
-- Values that can't be changed here (locked by the mode, or a Start set by predecessors) sit in a filled box the size of an input, with the reason as tooltip; a linked Start shows the link icon. An empty date input shows its placeholder dimmed.
-- **Add predecessor**: searchable task picker (ID + name; "12" and "#12" both find #12, an exact ID is listed first), then type (FS/SS) and lag (working days in steps of 0.5, at most ±3650). Tasks that would create a cycle are disabled in the picker. Nothing is highlighted until a query is typed (Enter right after opening links nothing); ↑/↓ move the highlight and Enter picks it (an exact ID that can't be linked picks nothing); Esc or a click outside closes the picker.
-- The type select stays short (FS / SS); its tooltip names the predecessor ("FS: starts after #10 finishes · SS: can start once #10 starts"). Lag shows a `d` unit (read-only: `FS +2d`). Under an editable list with at least one link, one muted line reads "FS = start after it finishes · SS = start when it starts · lag in working days (− = overlap)".
+- Values that can't be changed here (locked by the mode, a Start set by predecessors, or the Finish of a task with an FF link) sit in a filled box the size of an input, with the reason as tooltip; a linked Start, and that Finish, show the link icon. An empty date input shows its placeholder dimmed.
+- **Add predecessor**: searchable task picker (ID + name; "12" and "#12" both find #12, an exact ID is listed first), then type (FS/SS/FF) and lag (working days in steps of 0.5, at most ±3650). Tasks that would create a cycle are disabled in the picker. Nothing is highlighted until a query is typed (Enter right after opening links nothing); ↑/↓ move the highlight and Enter picks it (an exact ID that can't be linked picks nothing); Esc or a click outside closes the picker.
+- The type select stays short (FS / SS / FF); its tooltip names the predecessor ("FS: starts after #10 finishes · SS: can start once #10 starts · FF: finishes once #10 finishes"). Lag shows a `d` unit (read-only: `FS +2d`). Under an editable list with at least one link, one muted line reads "FS = start after it finishes · SS = start when it starts · FF = finish when it finishes · lag in working days (− = overlap)".
 - Changes apply immediately (each change is one undo step): a field saves on Enter or when it is left, and Esc puts the value back. An entry the plan refuses (blank name, blank Duration or Planned Finish, Duration above 3650, a date outside 1950–2199, a half-typed date) is not saved: a toast says why and the field shows the plan's value again. The progress slider saves a mouse drag on release; keyboard steps (arrows, PageUp/PageDown, Home/End) save on Enter or when the slider is left ("Enter saves · Esc cancels" shows meanwhile), so one change is one edit. "Done" closes the drawer.
 
 ### 7.10 Empty state & onboarding
@@ -841,11 +847,12 @@ One dialog, "Settings", with three tabs — **General**, **Calendar**, **Resourc
 | Ungroup | Outline menu, on a selected major task: the row goes and its tasks move up one Level |
 | Delete a major task | Deletes it with all its tasks; always confirms: "Delete Arch Panel and its 5 tasks?" |
 | Add task with major tasks | Below the selected row at its Level; on an expanded major task, as its first task; on a collapsed one, after its tasks at its Level |
-| Renumber IDs | Plan mode, More menu. Renumber 1..n in row order and rewrite all predecessor references, FF/SF ones included (their ID only; the rest stays as typed). Confirm first. Refused (toast "Fix the predecessors of tasks 30, 40 first — Renumber would change what they point to" · **Review**) while a predecessor names an ID no task has, or unreadable predecessor text holds a number. The drawer, selection, Changes and Problems rows follow their tasks, also through undo and redo |
+| Renumber IDs | Plan mode, More menu. Renumber 1..n in row order and rewrite all predecessor references, SF ones included (their ID only; the rest stays as typed). Confirm first. Refused (toast "Fix the predecessors of tasks 30, 40 first — Renumber would change what they point to" · **Review**) while a predecessor names an ID no task has, or unreadable predecessor text holds a number. The drawer, selection, Changes and Problems rows follow their tasks, also through undo and redo |
 | Link / Unlink | See §7.6. Link rejects any link that would create a cycle (toast) |
 | Edit Planned Duration (Plan) | 0–3650 working days (`MAX_DAYS`) in steps of 0.5 (another decimal is rounded to the nearest half day); a larger value is refused with the toast "Duration must be 0–3650 days" |
 | Edit Planned Finish (Plan) | Sets Planned Duration = `countHalves(PS, end of the new PF day) / 2` (at least 0.5, e.g. a task starting in the afternoon and finishing that day; at most 3650, as above). A finish before Planned Start is refused (nothing changes) with the toast "Finish can't be before the start (2 Nov) — set Duration to 0 for a milestone" |
 | Edit Planned Start on linked task | Disabled (hint: add lag) |
+| Edit Planned Finish on a task with an FF link | Disabled, as is dragging its bar's right edge (hint "Set by predecessors — change Duration, or add lag to delay."): the link sets its finish. Changing its Duration moves its start |
 | Change Project Start (Plan) | In Settings › General, when the new date differs and root tasks (no links) start on the old project start, a checked option "Also move N tasks that start on 28 Sep 26 to 5 Oct 26 (linked tasks follow)" ("the task that starts" when there is one) appears under the date. Apply does both as one undo step; Cancel and Esc drop every edit |
 | Change working days or holidays | Settings › Calendar (§7.14), with the other tabs as one undo step. The plan is recomputed with the new calendar: in Plan mode a root task whose Planned Start is now a non-working day moves to the next working day and every planned date follows (toast "Plan recalculated — N tasks moved" · **Review**); in Track mode the baseline stays (§5.4) and forecasts, variance, status and the S-curve change |
 | Rename a resource | Settings › Resources: the name changes on every task that has it (any case), and in its Resources row on save |
@@ -968,7 +975,7 @@ gantt-planner/
 ### 11.1 Core types (`engine/types.ts`)
 ```ts
 export type ISODate = string;                 // 'YYYY-MM-DD'
-export type LinkType = 'FS' | 'SS';
+export type LinkType = 'FS' | 'SS' | 'FF';
 export interface Link { predId: number; type: LinkType; lag: number }
 
 export interface Task {
@@ -1072,14 +1079,15 @@ export interface ComputeResult {
 - **Engine cases (minimum):**
   - Calendar: weekends are working days by default, holidays (also on weekends), `addWorkdays` positive/negative/zero from a holiday, `countWorkdays` across holidays, `workdayDiff` signs; with working days set (Mon–Fri, Mon–Sat, one day a week): the same functions across weeks, holidays on worked and unworked weekdays.
   - Links: every notation example in §5.2, canonical output, each error type.
-  - Schedule: FS, SS, lag, lead, multiple predecessors (max wins), milestone gaps (into a milestone, after a milestone that follows a task, after a start milestone and a chain of them), blank duration derived from finish, duration wins over finish, root task snapping, Track-mode freeze vs Plan-mode recompute.
+  - Schedule: FS, SS, FF, lag, lead, multiple predecessors (max wins), milestone gaps (into a milestone, after a milestone that follows a task, after a start milestone and a chain of them), blank duration derived from finish, duration wins over finish, root task snapping, Track-mode freeze vs Plan-mode recompute.
   - Cycles: detection and graceful continuation.
   - Actuals: every row of §5.5.
-  - Forecast: completed, in progress (remaining rounding), not started pushed by SD, pushed by late predecessor (FS and SS).
+  - Forecast: completed, in progress (remaining rounding), not started pushed by SD, pushed by late predecessor (FS, SS and FF); an in-progress task's finish held by FF.
   - Status/variance: early, on time, late, completed late.
   - Progress: milestones excluded, all-milestones project, by-assignee with shared tasks, Unassigned group, this-week deltas.
   - S-curve: planned reaches 100 at project PF; actual(SD) = mean progress; forecast joins actual at SD and reaches 100 at forecast finish.
-  - Critical path (M5): simple chain, parallel branches with float.
+  - Critical path (M5): simple chain, parallel branches with float, FF links.
+  - FF links: a lag and a lead, half days, from a start milestone and an end milestone, into a milestone (as FS), FF with FS on one task (the later wins), a blank duration, Track-mode frozen, and a plan without FF calculating exactly as before.
   - Half days: the half-day calendar functions; 0.5-day tasks sharing a day, FS/SS with half-day lags, milestones after a midday finish, an afternoon root start, blank duration from a midday finish, Track-mode frozen halves, remaining work rounding (whole vs half), completed variance in days, critical path and S-curve in halves; and a whole-day plan calculating exactly as before.
 - **Excel round-trip (Node, exceljs):** read sample → write → read: data equal; header fills, column widths, freeze panes, data validation and an extra user column/sheet unchanged. Messy fixture: all issues reported, unparseable text preserved. Working Days: every accepted form, unreadable text kept, the field appended to an older file. Holidays and Resources edited in the app: only changed cells written, rows never moved, unreadable rows and sheets without their header left alone, a second save writes nothing new. Half days: 0.5 durations and 12:00 dates read and written back; other times kept; the template's whole-number rule replaced, a user's rule kept.
 - **Manual QA:** §15 before closing each milestone that touches UI.
@@ -1095,7 +1103,7 @@ export interface ComputeResult {
 - At SD (22 non-milestone tasks): 7 completed (one finished late), 4 in progress (one behind → Late, one started early), one not started past its planned start (→ Late; no successors, so it doesn't propagate), the rest future. The behind task drives the finish: forecast 17 Oct vs planned 15 Oct (+2d).
 - Mode = Track; a few remarks (one in Thai).
 
-`scripts/make-sample.ts` also writes `tests/fixtures/messy.xlsx`: blank IDs, a duplicate ID, invalid notation, an FF link, a cycle, a formula cell, text dates, a %-formatted progress cell, a 100% task without Actual Finish, an extra user column, and an extra sheet.
+`scripts/make-sample.ts` also writes `tests/fixtures/messy.xlsx`: blank IDs, a duplicate ID, invalid notation, an SF link, a cycle, a formula cell, text dates, a %-formatted progress cell, a 100% task without Actual Finish, an extra user column, and an extra sheet.
 
 ---
 
@@ -1145,6 +1153,7 @@ export interface ComputeResult {
 - [ ] Settings › Calendar: untick Sunday, add a holiday range, Apply → Sundays and the holidays grey, durations skip them, "Plan recalculated" toast; Undo restores; Save and open in Excel: Project › Working Days, new Holidays rows, other rows untouched.
 - [ ] Settings › Resources: rename a contractor (tasks follow), change its color (Gantt by assignee follows), add one, remove an unused one; Save and open in Excel: the rows changed in place.
 - [ ] Half days: set a duration to 0.5 and link a second 0.5-day task → both on one day, bars half a column wide at Day zoom; drag a bar by half a day; Save and open in Excel: 0.5 in Planned Duration, the afternoon start's cell holds 12:00 (shown as the date only), Excel accepts typing 1.5 in Planned Duration.
+- [ ] FF: link a task `FF+1` to another → its bar ends a day after the other's, the arrow runs end to end, its Finish is locked (tooltip), and changing its Duration moves its start; Save and open in Excel: Predecessors `3FF+1`.
 - [ ] Report prints to PDF cleanly.
 - [ ] Print Gantt: in Plan mode with Color by assignee and the critical path on, a collapsed group and a hidden column, the PDF shows the same colours, rings, red arrows, rows and columns; A3 fits more rows; Track mode prints its bars and status date.
 - [ ] DevTools Network shows zero requests.
@@ -1153,7 +1162,7 @@ export interface ComputeResult {
 ---
 
 ## 16. Future ideas (out of scope for v1)
-Links to and from major tasks · WBS codes · FF/SF links · weighting by manhours · dark mode · multiple baselines · SharePoint/Microsoft Graph for multi-user · export report to PowerPoint · import MS Project XML · resource capacity and over-allocation warnings · hatched "slip" on the part of a late bar past its planned finish (also in Color by assignee and in print).
+Links to and from major tasks · WBS codes · SF links · weighting by manhours · dark mode · multiple baselines · SharePoint/Microsoft Graph for multi-user · export report to PowerPoint · import MS Project XML · resource capacity and over-allocation warnings · hatched "slip" on the part of a late bar past its planned finish (also in Color by assignee and in print).
 
 ---
 
@@ -1403,3 +1412,9 @@ Claude Code appends decisions made during the build (date · decision · reason)
 - 2026-11-20 · Milestones keep the whole-day rules in halves: a start milestone sits at the start of its half, any other at the end of its finish half; an SS link (or an FS link from a start milestone) into a milestone still puts it at the end of that day, and its SS successors count from that day's morning · Reproduces today's numbers exactly, while a milestone after a task that finishes at midday sits at midday, so A → milestone → B starts B when A → B would.
 - 2026-11-20 · A lag that isn't a whole number of half days (`3+0.3`) is invalid notation (`E_BAD_LINK`, text kept), while Planned Duration is rounded to the nearest half day · A rounded lag would move a successor without a word; a duration cell can hold any number Excel computes, and its rounding is listed in Changes.
 - 2026-11-20 · Typing a Planned Start in the app starts the task in the morning; the afternoon comes from a drag at Day zoom, a half-day lag, or 12:00 in Excel · No extra control in the grid or drawer for a rare case; the proposal's way to set it.
+- 2026-12-18 · FF links (owner request): `3FF`, `3FF+1`; the task finishes no earlier than its predecessor finishes (plus the lag). SF stays unsupported (`E_UNSUPPORTED_LINK`, text kept) · MS Project's finish-to-finish; SF is rare and wasn't asked for. No schema change: the Predecessors notation already reserved `FF`.
+- 2026-12-18 · Into a milestone FF works as FS; from a start milestone, which sits at the start of its day, FF counts from that moment (a task `FF` after it finishes just before it) · A milestone has no length, so its finish is its start; counting from the moment it sits at keeps FF exact in halves.
+- 2026-12-18 · A task's FF links are applied once its duration is known; a blank duration is derived from the start its FS/SS links give, or with FF links only from its own Planned Start or the Project Start · The start of an FF task depends on its duration, so the duration can't come from that start.
+- 2026-12-18 · FF also holds the forecast finish of a task in progress (its remaining work stretches to the link's half) · Unlike FS and SS, an FF link isn't met when the task starts: it can't finish before its predecessor.
+- 2026-12-18 · No floor at the Project Start for a start set by an FF link · The same as a lead today (`3SS-2` can start before the Project Start); the bar shows it, and the planner adds lag or changes the link.
+- 2026-12-18 · A task with an FF link has its Planned Finish locked (grid, drawer: "Set by predecessors — change Duration, or add lag to delay."), and its bar's right edge doesn't drag; Duration stays editable and moves the start · Its finish follows its predecessor as a linked task's start does: a typed finish or a resize would be moved back by the link, so the reason is shown instead.

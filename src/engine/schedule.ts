@@ -54,7 +54,8 @@ export const finishesMidday = (f: Half, startMs: boolean): boolean => (startMs ?
 /**
  * Where a link lets its task start (§5.4); into an end milestone (`endMilestone`), the half the milestone may sit at
  * the end of: an FS link gives the predecessor's finish half plus the lag, an SS link (or an FS link from a start
- * milestone) the end of that day, as whole days did.
+ * milestone) the end of that day, as whole days did. Into a milestone an FF link works as FS (a milestone has no
+ * length); an FF link into a task places it from its finish instead (ffFinish).
  */
 export function linkHalf(link: Link, pred: Placed, endMilestone: boolean, taskIsMilestone: boolean, cal: Calendar): Half {
   const lag = halvesOf(link.lag);
@@ -68,6 +69,17 @@ export function linkHalf(link: Link, pred: Placed, endMilestone: boolean, taskIs
   }
   return cal.addHalves(pred.f, fsGap(pred.startMs, taskIsMilestone) + lag);
 }
+
+/**
+ * The half an FF link lets a task finish in at the earliest (§5.4): the predecessor's finish half plus the lag. A start
+ * milestone sits at the start of its half, so a task FF after it may finish in the half before.
+ */
+export function ffFinish(link: Link, pred: Placed, cal: Calendar): Half {
+  return cal.addHalves(pred.f, halvesOf(link.lag) - (pred.startMs ? 1 : 0));
+}
+
+/** Whether a link places its task from the finish: FF, except into a milestone, where it works as FS. */
+export const placesFinish = (link: Link, taskIsMilestone: boolean): boolean => link.type === 'FF' && !taskIsMilestone;
 
 /** A date for the Changes list: the day, with " afternoon" or " midday" when the half says so. */
 export const withHalf = (d: ISODate, half: boolean | undefined, word: 'afternoon' | 'midday'): string => (half ? `${d} ${word}` : d);
@@ -97,32 +109,41 @@ export function schedulePlanned(
     const startText = (h: Half) => withHalf(dayOf(h), isAfternoon(h), 'afternoon');
     const storedStartText = task.plannedStart === undefined ? undefined : withHalf(task.plannedStart, task.plannedStartPM, 'afternoon');
 
-    // 1. Planned Start (an end milestone's finish comes with it)
+    // 1. Planned Start (an end milestone's finish comes with it). FF links place the task from its finish, so they wait
+    // for its duration (step 2): until then the start is the one its FS and SS links give, or a root task's.
     let s: Half;
     let endAt: Half | undefined;
     const links = calcLinks.get(task.id) ?? [];
-    if (frozen && storedStart !== undefined) {
-      s = storedStart;
-    } else if (links.length > 0) {
-      const endMilestone = milestone && !atStart;
-      const at = Math.max(...links.map((link) => linkHalf(link, planned.get(link.predId)!, endMilestone, milestone, cal)));
-      if (endMilestone) endAt = at;
-      s = endMilestone ? morningOf(at) : at;
-      if (storedStart === undefined) {
-        change('Planned Start', undefined, startText(s), 'filled', 'Set by predecessors');
-      } else if (storedStart !== s) {
-        change('Planned Start', storedStartText, startText(s), 'corrected', 'Driven by predecessors — use lag to delay');
-        issues.push(makeIssue('W_START_DRIVEN', { id: task.id }));
-      }
-    } else {
-      s = cal.snapHalf(storedStart ?? halfOf(project.projectStart));
-      if (storedStart === undefined) {
+    const finishLinks = links.filter((link) => placesFinish(link, milestone));
+    const startLinks = finishLinks.length === 0 ? links : links.filter((link) => !placesFinish(link, milestone));
+    const frozenStart = frozen && storedStart !== undefined;
+    const settleStart = () => {
+      if (frozenStart) return;
+      if (links.length > 0) {
+        if (storedStart === undefined) {
+          change('Planned Start', undefined, startText(s), 'filled', 'Set by predecessors');
+        } else if (storedStart !== s) {
+          change('Planned Start', storedStartText, startText(s), 'corrected', 'Driven by predecessors — use lag to delay');
+          issues.push(makeIssue('W_START_DRIVEN', { id: task.id }));
+        }
+      } else if (storedStart === undefined) {
         change('Planned Start', undefined, startText(s), 'filled', 'From Project Start');
       } else if (storedStart !== s) {
         change('Planned Start', storedStartText, startText(s), 'corrected', 'Moved to next working day');
         issues.push(makeIssue('W_NONWORKDAY', { id: task.id }));
       }
+    };
+    if (frozenStart) {
+      s = storedStart;
+    } else if (startLinks.length > 0) {
+      const endMilestone = milestone && !atStart;
+      const at = Math.max(...startLinks.map((link) => linkHalf(link, planned.get(link.predId)!, endMilestone, milestone, cal)));
+      if (endMilestone) endAt = at;
+      s = endMilestone ? morningOf(at) : at;
+    } else {
+      s = cal.snapHalf(storedStart ?? halfOf(project.projectStart));
     }
+    if (finishLinks.length === 0) settleStart();
 
     // 2. Planned Duration (above MAX_DAYS: invalid and treated as blank, so a typo can't stretch the plan for centuries)
     let duration: number;
@@ -142,6 +163,16 @@ export function schedulePlanned(
       duration = 1;
       change('Planned Duration', undefined, duration, 'filled', 'No duration — set to 1 day');
       issues.push(makeIssue('W_NO_DURATION', { id: task.id }));
+    }
+
+    // FF links (§5.4): each gives the start that makes the task finish in the link's half; the latest start wins.
+    if (finishLinks.length > 0) {
+      if (!frozenStart) {
+        const back = halvesOf(duration) - 1; // a task that isn't a milestone takes at least one half
+        const ff = Math.max(...finishLinks.map((link) => cal.addHalves(ffFinish(link, planned.get(link.predId)!, cal), -back)));
+        s = startLinks.length > 0 ? Math.max(s, ff) : ff;
+      }
+      settleStart();
     }
 
     // 3. Planned Finish

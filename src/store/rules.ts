@@ -48,8 +48,13 @@ export function readOnlyReason(field: EditField, task: Task, r: TaskResult | und
   if (mode === 'Track' && BASELINE.includes(field) && !task.isNewThisSession) return 'Switch to Plan mode to change the baseline.';
   if (mode === 'Plan' && ACTUALS.includes(field)) return 'Switch to Track mode to update progress.';
   if (field === 'plannedStart' && r && r.links.length > 0) return 'Set by predecessors — add lag to delay.';
+  if (field === 'plannedFinish' && r && finishSetByLink(r)) return FINISH_SET_BY_LINK;
   return null;
 }
+
+/** A task's FF link sets its finish (§5.4; into a milestone FF works as FS, so a milestone's finish isn't locked). */
+export const finishSetByLink = (r: TaskResult): boolean => r.plannedDuration !== 0 && r.links.some((l) => l.type === 'FF');
+export const FINISH_SET_BY_LINK = 'Set by predecessors — change Duration, or add lag to delay.';
 
 /** The patch one edit makes (§8), with the toast that explains it; no patch with a message = refused. */
 export function editRules(task: Task, r: TaskResult | undefined, field: EditField, value: EditValue, plan: Plan): { patch?: Partial<Task>; message?: string } {

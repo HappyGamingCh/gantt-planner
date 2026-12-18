@@ -22,7 +22,7 @@ describe('messy workbook — SPEC §12', () => {
       'Task 13: predecessor 12 does not exist',
       'Task 13: "abc" is not valid predecessor notation',
       'Task 20: predecessor 9 does not exist',
-      'Task 22: FF/SF links are not supported yet',
+      'Task 22: SF links are not supported yet',
       'Circular dependency: 21, 23',
       'Task 29: no duration, set to 1 day',
       'Task 18: 100% but no actual finish',
@@ -43,7 +43,7 @@ describe('messy workbook — SPEC §12', () => {
     expect(taskCell(saved, 18, 'actualStart').value).toBe('next week');
     expect(taskCell(saved, 20, 'plannedDuration').value).toBe('two');
     expect(taskCell(saved, 14, 'predecessors').value).toBe('12, abc');
-    expect(taskCell(saved, 23, 'predecessors').value).toBe('20FF');
+    expect(taskCell(saved, 23, 'predecessors').value).toBe('20SF');
     expect(taskCell(saved, 10, 'plannedDuration').value).toBe(2);
     expect(taskCell(saved, 17, 'progress')).toMatchObject({ value: 0.5, numFmt: '0%' });
     expect(tasksSheet(saved).actualRowCount).toBe(27); // header + 26 tasks; the blank row 27 is gone

@@ -448,6 +448,11 @@
   touch-action: none;
 }
 
+/* The finish of a task with an FF link is set by its predecessor (§7.8): pressing explains why. */
+.bar-handle.handle-locked {
+  cursor: default;
+}
+
 .mark-dragged {
   opacity: 0.45;
 }

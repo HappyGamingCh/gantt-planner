@@ -1,7 +1,7 @@
 // Core types (SPEC §11.1). ISO dates only; the engine never sees a Date object.
 
 export type ISODate = string; // 'YYYY-MM-DD'
-export type LinkType = 'FS' | 'SS';
+export type LinkType = 'FS' | 'SS' | 'FF';
 export interface Link {
   predId: number;
   type: LinkType;

@@ -25,7 +25,7 @@ export function parsePredecessors(text: string): ParsedToken[] {
     const lag = m?.[4] === undefined ? 0 : Number(m[4]) * (m[3] === '-' ? -1 : 1);
     if (!m || Math.abs(lag) > MAX_DAYS || !Number.isInteger(lag * 2)) {
       tokens.push({ raw, error: 'bad' });
-    } else if (m[2] === 'FF' || m[2] === 'SF') {
+    } else if (m[2] === 'SF') {
       tokens.push({ raw, error: 'unsupported' });
     } else {
       tokens.push({ raw, link: { predId: Number(m[1]), type: (m[2] ?? 'FS') as LinkType, lag: lag || 0 } });
@@ -34,11 +34,11 @@ export function parsePredecessors(text: string): ParsedToken[] {
   return tokens;
 }
 
-/** Canonical form: `3` · `3FS+2` · `3FS+0.5` · `5SS` · `5SS-1`. */
+/** Canonical form: `3` · `3FS+2` · `3FS+0.5` · `5SS` · `5SS-1` · `4FF` · `4FF+1`. */
 export function formatLink(link: Link): string {
   const lag = link.lag === 0 ? '' : `${link.lag > 0 ? '+' : '-'}${Math.abs(link.lag)}`;
   if (link.type === 'FS') return lag === '' ? String(link.predId) : `${link.predId}FS${lag}`;
-  return `${link.predId}SS${lag}`;
+  return `${link.predId}${link.type}${lag}`;
 }
 
 export function formatLinks(links: readonly Link[]): string {

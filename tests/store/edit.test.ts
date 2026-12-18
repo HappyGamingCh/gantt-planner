@@ -176,6 +176,19 @@ describe('plan edits — SPEC §8', () => {
     expect(result(4).plannedStart).toBe('2026-11-20');
   });
 
+  it("an FF task's finish can't be edited; its duration can, and moves its start (§8)", () => {
+    editTask(3, 'predecessorsText', '1FF'); // 1 runs Mon 2 – Fri 6 Nov
+    expect(result(3)).toMatchObject({ plannedStart: '2026-11-06', plannedFinish: '2026-11-06' });
+    const steps = state().undo.length;
+    editTask(3, 'plannedFinish', '2026-11-10');
+    expect(state().toast?.message).toBe('Set by predecessors — change Duration, or add lag to delay.');
+    expect(state().undo).toHaveLength(steps);
+    editTask(3, 'plannedDuration', 3);
+    expect(result(3)).toMatchObject({ plannedStart: '2026-11-04', plannedFinish: '2026-11-06' });
+    editTask(3, 'predecessorsText', '1FF+2');
+    expect(result(3)).toMatchObject({ plannedStart: '2026-11-06', plannedFinish: '2026-11-08' });
+  });
+
   it('successors follow a duration change, and nothing stale is reported afterwards', () => {
     editTask(1, 'plannedDuration', 7);
     expect(result(2).plannedStart).toBe('2026-11-09');

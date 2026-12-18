@@ -12,7 +12,7 @@ export async function sampleBytes(): Promise<Uint8Array> {
 }
 
 /**
- * The sample with the mistakes people make in Excel: blank IDs, a duplicate ID, invalid notation, an FF link,
+ * The sample with the mistakes people make in Excel: blank IDs, a duplicate ID, invalid notation, an SF link,
  * a cycle, a formula, text dates, a %-formatted progress cell, a 100% task without Actual Finish, a bad date,
  * a bad number, a blank row, a row with only a remark, a bad holiday, plus an extra column and an extra sheet.
  */
@@ -30,7 +30,7 @@ export async function buildMessyWorkbook(): Promise<Workbook> {
   set(9, 'id', null);
   set(12, 'id', 11);
   set(13, 'predecessors', '12, abc');
-  set(22, 'predecessors', '20FF');
+  set(22, 'predecessors', '20SF');
   set(21, 'predecessors', '20, 23');
   set(9, 'plannedDuration', { formula: '1+1', result: 2 });
   set(6, 'actualStart', '30/9/2026');

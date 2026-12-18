@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { ComputeResult, Plan } from '../../engine/types';
-import { deleteTasks, editTask, readOnlyReason, type EditField } from '../../store/edit';
+import { deleteTasks, editTask, finishSetByLink, readOnlyReason, type EditField } from '../../store/edit';
 import { linksOf } from '../../store/predecessors';
 import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore } from '../../store/store';
 import { AssigneeInput } from '../common/AssigneeInput';
@@ -78,6 +78,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
           onSave={edit('plannedFinish')}
           readOnly={locked('plannedFinish')}
           hint={reason('plannedFinish')}
+          linked={finishSetByLink(r)}
           required="Finish can't be blank — change the duration instead"
           half={r.plannedFinishMidday ? 'midday' : undefined}
         />

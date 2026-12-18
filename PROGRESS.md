@@ -352,3 +352,22 @@ Full code audit after M5: 14 area finders (engine, Excel read/write, store, file
 ### Owner checks still open
 - Same as M5 (a real OneDrive file: permission prompt, Excel-locked file, conflict).
 - Try half days on a copy of a real plan: two 0.5-day steps on one day, a drag at Day zoom, Save, and the file in Excel.
+
+## FF links · done 2026-12-18 (owner request)
+
+### Acceptance
+- [x] SPEC first: §1.2, §2, §4.6, §5.2, §5.4, §5.6, §5.10, §5.11, §7.7–§7.9, §8, §11.1, §12, §13, §15, §16, §17 (6 decisions)
+- [x] Notation `3FF`, `3ff+1`, `3FF-0.5` read and written in canonical form (`3FF+1`), in Predecessors and Successors; SF stays unsupported (`E_UNSUPPORTED_LINK`, "SF links are not supported yet", text kept)
+- [x] Engine: the task finishes no earlier than its predecessor (plus the lag), in half days; its duration comes first, a blank duration from the start its FS/SS links give (or its own start with FF links only); into a milestone FF works as FS; from a start milestone FF counts from the start of its half; the later of FS/SS and FF wins; the forecast holds a task not started and the finish of a task in progress; the critical path passes FF back from the successor's late finish
+- [x] A plan without FF calculates exactly as before: 6,400 random plans (Plan and Track mode, milestones, SS, leads, half days, holidays, working weeks, major tasks, actuals, bad tokens, cycles) give the same result as the previous engine; 1,600 random plans with FF: 24,885 links hold and every linked start is as early as its links allow, and 21,213 total floats equal the delay found by brute force
+- [x] App: the drawer's type select offers FS / SS / FF (tooltip and help line name FF); FF arrows run end to end with the head pointing left (drawn as FS into a milestone); the Finish of a task with an FF link is locked in the grid and the drawer (link icon, "Set by predecessors — change Duration, or add lag to delay.") and its bar's right edge doesn't drag (the tip and a toast say why); Duration stays editable and moves the start
+- [x] `npm run typecheck` clean; `npm test` 73 files, 908 tests (also with `TZ=UTC` and `CI` set), coverage 99.4 % (engine 99.74 %); build 1.75 MB
+- [x] `file://` in headless Chrome and Edge, 16/16 checks each with a workbook typed as in Excel (`1ff`, `1FF+1`, an FF milestone, an SF link): bars finish together or a day apart, the canonical text, 4 arrows with left-pointing heads into FF ends, the locked Finish in the grid and the drawer, the locked right edge on drag, Duration 3 moving the start, FS switched to FF in the drawer, Save through the handle, no network, no console errors; the saved file reads back with only the SF error and no change, and Excel 365 opens it without repair
+
+### Owner checks still open
+- Same as M5 (a real OneDrive file: permission prompt, Excel-locked file, conflict).
+- Try FF on a copy of a real plan: a few `FF` / `FF+1` links, the arrows, a Duration change, Save, and the file in Excel.
+
+## Next, waiting for the owner (2026-12-18)
+- Duration in hours: `docs/proposal-hours.md` (decisions listed at its end). Nothing built yet.
+- Cancelled tasks: `docs/proposal-cancel.md` (decisions listed at its end). Nothing built yet.

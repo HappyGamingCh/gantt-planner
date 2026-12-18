@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { computePlan } from '../../src/engine/compute';
 import { sampleData } from '../../src/sample/sampleData';
+import { makeTask } from '../engine/helpers';
 import { rowsOf } from '../../src/store/selectors';
 import { arrowHead, LINK_GAP } from '../../src/ui/gantt/arrows';
 import { handleSpan, LABEL_DX, Links, MarkLabel, PlanMark, span, TrackMark } from '../../src/ui/gantt/bars';
@@ -45,6 +46,36 @@ describe('dependency arrows by mode — SPEC §6, §7.8', () => {
     const critical = rows.map((r) => ({ ...r, r: { ...r.r, critical: r.task.id === 7 || r.task.id === 24 } }));
     const html = renderToStaticMarkup(createElement(Links, { rows: critical, mode: 'Track', rowHeight: ROW_H, scale, focus: 24, critical: true }));
     expect(count(html, 'link-critical')).toBe(1); // 7 → 24, not 23 → 24
+  });
+});
+
+describe('FF arrows — SPEC §7.8', () => {
+  const plan = {
+    ...sampleData,
+    project: { ...sampleData.project, mode: 'Plan' as const },
+    tasks: [
+      makeTask(1, { plannedStart: '2026-10-05', plannedDuration: 3 }),
+      makeTask(2, { plannedDuration: 1, predecessorsText: '1FF' }),
+      makeTask(3, { plannedDuration: 0, predecessorsText: '1FF' }),
+    ],
+  };
+  const ffRows = rowsOf(plan, computePlan(plan));
+  const html = renderToStaticMarkup(createElement(Links, { rows: ffRows, mode: 'Plan', rowHeight: ROW_H, scale, focus: null, critical: false }));
+  const end = span(ffRows[1]!.r, 'Plan', scale).x1;
+
+  it('into a task: end to end, the head pointing left at its end', () => {
+    expect(end).toBe(span(ffRows[0]!.r, 'Plan', scale).x1); // it finishes with task 1
+    expect(html).toContain(`d="${arrowHead({ x: end, y: 1.5 * ROW_H }, true)}"`);
+  });
+
+  it('into a milestone: drawn as FS, into the diamond from the left', () => {
+    expect(html).toContain(`d="${arrowHead({ x: span(ffRows[2]!.r, 'Plan', scale).x0, y: 2.5 * ROW_H })}"`);
+  });
+
+  it("an FF task's resize handle is locked", () => {
+    const mark = (i: number) => renderToStaticMarkup(createElement('svg', null, createElement(PlanMark, { row: ffRows[i]!, top: 0, rowHeight: ROW_H, scale, critical: false, onDragStart: () => {} })));
+    expect(mark(1)).toContain('class="bar-handle handle-locked"');
+    expect(mark(0)).toContain('class="bar-handle"');
   });
 });
 

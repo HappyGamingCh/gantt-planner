@@ -30,12 +30,13 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
                 <>
                   <select
                     aria-label="Link type"
-                    title={`FS: starts after #${token.link.predId} finishes · SS: can start once #${token.link.predId} starts`}
+                    title={`FS: starts after #${token.link.predId} finishes · SS: can start once #${token.link.predId} starts · FF: finishes once #${token.link.predId} finishes`}
                     value={token.link.type}
                     onChange={(e) => replace(i, { ...token, link: { ...token.link!, type: e.target.value as LinkType } })}
                   >
                     <option value="FS">FS</option>
                     <option value="SS">SS</option>
+                    <option value="FF">FF</option>
                   </select>
                   <LagInput lag={token.link.lag} onChange={(lag) => replace(i, { ...token, link: { ...token.link!, lag } })} />
                   <button type="button" className="icon-button" aria-label={`Remove link to ${token.link.predId}`} onClick={() => save(tokens.filter((_, j) => j !== i))}>
@@ -50,7 +51,7 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
             </li>
           ) : (
             <li key={`R${token.raw}-${i}`} className="pred-invalid">
-              <span>“{token.raw}” {token.error === 'unsupported' ? '— FF/SF links are not supported yet' : 'is not valid notation'}</span>
+              <span>“{token.raw}” {token.error === 'unsupported' ? '— SF links are not supported yet' : 'is not valid notation'}</span>
               {editable && (
                 <button type="button" className="icon-button" aria-label={`Remove “${token.raw}”`} onClick={() => save(tokens.filter((_, j) => j !== i))}>
                   <X size={14} aria-hidden="true" />
@@ -60,7 +61,7 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
           ),
         )}
       </ul>
-      {editable && tokens.some((t) => t.link) && <p className="drawer-empty pred-help">FS = start after it finishes · SS = start when it starts · lag in working days (− = overlap)</p>}
+      {editable && tokens.some((t) => t.link) && <p className="drawer-empty pred-help">FS = start after it finishes · SS = start when it starts · FF = finish when it finishes · lag in working days (− = overlap)</p>}
       {editable && <Picker task={task} tasks={tasks} taken={new Set(tokens.flatMap((t) => (t.link ? [t.link.predId] : [])))} onPick={(predId) => save([...tokens, { raw: '', link: { predId, type: 'FS', lag: 0 } }])} />}
     </div>
   );

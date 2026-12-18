@@ -130,8 +130,8 @@ function TextAreaEditor({ column, row, seed, onCommit, onCancel }: EditorProps) 
 function predecessorProblem(text: string, task: Task, tasks: readonly Task[], summaries: readonly number[]): string | null {
   const ids = new Set(tasks.map((t) => t.id));
   for (const token of parsePredecessors(text)) {
-    if (token.error === 'unsupported') return `“${token.raw}”: FF/SF links are not supported yet`;
-    if (!token.link) return `“${token.raw}” is not valid notation — e.g. 3, 3SS, 3+2`;
+    if (token.error === 'unsupported') return `“${token.raw}”: SF links are not supported yet`;
+    if (!token.link) return `“${token.raw}” is not valid notation — e.g. 3, 3SS, 3FF, 3+2`;
     if (token.link.predId === task.id) return 'A task cannot depend on itself';
     if (!ids.has(token.link.predId)) return `Task ${token.link.predId} does not exist`;
     if (summaries.includes(token.link.predId)) return `${token.link.predId} is a major task — link a task inside it`;

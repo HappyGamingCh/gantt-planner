@@ -8,7 +8,7 @@ import { assigneeKey, type AssigneeInfo, type Row } from '../../store/selectors'
 import { formatDayMonth, formatVariance } from '../common/format';
 import { STATUS_SLUG } from '../common/status';
 import { arrowHead, LINK_GAP, linkPath } from './arrows';
-import { movable, type DragKind } from './drag';
+import { movable, resizable, type DragKind } from './drag';
 import type { GanttScale } from './scale';
 
 const HALF = 6; // milestone diamond: 12 px across
@@ -96,7 +96,9 @@ export function PlanMark({ row, top, rowHeight, scale, paint, critical, onDragSt
     <>
       {critical && <Ring x={x0} y={mid - 8} width={width} height={16} rx={BAR_RX} />}
       <rect className={`bar-plan${grab}`} x={x0} y={mid - 8} width={width} height={16} rx={BAR_RX} style={paint ? { fill: paint } : undefined} onPointerDown={press('move')} />
-      {onDragStart && <rect className="bar-handle" x={handle.x} y={mid - 10} width={handle.width} height={20} onPointerDown={press('resize')} />}
+      {onDragStart && (
+        <rect className={`bar-handle${resizable(r) ? '' : ' handle-locked'}`} x={handle.x} y={mid - 10} width={handle.width} height={20} onPointerDown={press('resize')} />
+      )}
     </>
   );
 }
@@ -239,13 +241,15 @@ export const Links = memo(function Links({
       const predR = rows[j]!.r;
       const pred = span(predR, mode, scale);
       const from = { x: link.type === 'SS' ? pred.x0 : pred.x1, y: mid(predR, j) };
-      const to = { x: span(row.r, mode, scale).x0, y: mid(row.r, i) };
+      const into = span(row.r, mode, scale);
+      const ff = link.type === 'FF' && !into.milestone; // into a milestone FF works as FS (§5.4), so it's drawn as FS
+      const to = { x: ff ? into.x1 : into.x0, y: mid(row.r, i) };
       const state = focus === null ? '' : on ? ' link-on' : ' link-dim';
       const red = critical && row.r.critical && predR.critical ? ' link-critical' : '';
       return [
         <g key={`${link.predId}-${row.task.id}`} className={`link${state}${red}`}>
-          <path d={linkPath(link.type, from, to, rowHeight)} />
-          <path className="link-head" d={arrowHead(to)} />
+          <path d={linkPath(ff ? 'FF' : link.type === 'SS' ? 'SS' : 'FS', from, to, rowHeight)} />
+          <path className="link-head" d={arrowHead(to, ff)} />
         </g>,
       ];
     }),

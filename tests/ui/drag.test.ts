@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCalendar } from '../../src/engine/calendar';
-import { dragDates, dragDays, edgeStep, movable } from '../../src/ui/gantt/drag';
+import { dragDates, dragDays, edgeStep, movable, resizable } from '../../src/ui/gantt/drag';
 import { makeTask, run, taskOf } from '../engine/helpers';
 
 // Wed 4 Nov 2026 is a holiday. Task 1: Mon 2 Nov, 3 days → 2, 3, 5 Nov.
@@ -66,6 +66,14 @@ describe('drag on the Gantt — SPEC §7.8', () => {
   it('only tasks without predecessors move', () => {
     expect(movable(bar)).toBe(true);
     expect(movable(milestone)).toBe(false);
+  });
+
+  it('a task with an FF link keeps its right edge: its predecessor sets its finish', () => {
+    const ff = run([makeTask(1, { plannedStart: '2026-11-02', plannedDuration: 3 }), makeTask(2, { plannedDuration: 1, predecessorsText: '1FF' }), makeTask(3, { plannedDuration: 0, predecessorsText: '1FF' })], { statusDate: '2026-11-01' });
+    expect(resizable(taskOf(ff, 1))).toBe(true);
+    expect(resizable(taskOf(ff, 2))).toBe(false);
+    expect(resizable(taskOf(ff, 3))).toBe(true); // into a milestone FF works as FS
+    expect(resizable(bar)).toBe(true);
   });
 });
 

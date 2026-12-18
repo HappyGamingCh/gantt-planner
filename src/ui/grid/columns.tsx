@@ -4,7 +4,7 @@ import { Flag, GripVertical, Link2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { GRID_WIDTH, type ColumnKey } from '../../config';
 import type { Project } from '../../engine/types';
-import type { EditField } from '../../store/edit';
+import { finishSetByLink, type EditField } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { formatDate, formatDays, formatVariance, plural } from '../common/format';
 import { AssigneeChips, ProgressCell, StatusChip } from './cells';
@@ -131,7 +131,17 @@ const CATALOG: Column[] = [
     field: 'plannedFinish',
     editor: 'date',
     editValue: ({ r }) => r.plannedFinish,
-    render: ({ r }) => formatDate(r.plannedFinish),
+    calc: ({ r }) => finishSetByLink(r),
+    // A finish an FF link sets shows the link icon, like a linked start (§7.7).
+    render: ({ r }) =>
+      finishSetByLink(r) ? (
+        <span className="linked">
+          <Link2 size={12} aria-hidden="true" />
+          {formatDate(r.plannedFinish)}
+        </span>
+      ) : (
+        formatDate(r.plannedFinish)
+      ),
   },
   {
     key: 'predecessors',

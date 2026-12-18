@@ -2,13 +2,14 @@
 import type { Actuals } from './actuals';
 import { endOfDayOf, morningOf, type Calendar, type Half } from './calendar';
 import type { Forecast } from './forecast';
-import { fsGap, halvesOf, type Planned } from './schedule';
+import { fsGap, halvesOf, placesFinish, type Planned } from './schedule';
 import type { Link, Task } from './types';
 
 /**
  * Total float in working days for every task that is not completed (completed tasks are absent).
  * Late finishes start at the project forecast finish; each link from a task that is not completed
- * pulls its predecessor's late finish earlier (SS: only while the predecessor hasn't started), and the minimum wins.
+ * pulls its predecessor's late finish earlier (SS: only while the predecessor hasn't started; FF: from the task's late
+ * finish), and the minimum wins.
  * A start milestone's late finish is a start, like its finish (§5.4): the project finish's day counts from its morning.
  */
 export function computeTotalFloat(
@@ -51,8 +52,12 @@ export function computeTotalFloat(
         const predStart = cal.addHalves(ls, -lag);
         const m = halvesOf(pred.duration);
         bound = m >= 1 ? cal.addHalves(predStart, m - 1) : pred.startMs ? predStart : endOfDayOf(predStart);
+      } else if (placesFinish(link, n === 0)) {
+        // FF: the predecessor finishes by this task's late finish less the lag; a start milestone, which sits at the
+        // start of its half, by the half after (§5.10).
+        bound = cal.addHalves(lf, -lag + (pred.startMs ? 1 : 0));
       } else if (n === 0 && !plan.startMs) {
-        // FS into an end milestone (gap 0): it sits at the end of its predecessor's finish half (§5.4).
+        // FS (or FF) into an end milestone (gap 0): it sits at the end of its predecessor's finish half (§5.4).
         bound = cal.addHalves(pred.startMs ? morningOf(lf) : lf, -lag);
       } else {
         bound = cal.addHalves(ls, -(fsGap(pred.startMs, n === 0) + lag));

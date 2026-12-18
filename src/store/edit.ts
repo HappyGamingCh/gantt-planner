@@ -11,7 +11,7 @@ import { rowsOf, shownRows, shownSelection } from './selectors';
 import { openIssues, showToast, useStore } from './store';
 import { commit, undo } from './undo';
 
-export { DATE_RANGE_MESSAGE, readOnlyReason, type EditField, type EditValue } from './rules';
+export { DATE_RANGE_MESSAGE, finishSetByLink, readOnlyReason, type EditField, type EditValue } from './rules';
 export { confirmPlanMode, setMode } from './mode';
 
 const { getState: get, setState: set } = useStore;

@@ -92,4 +92,10 @@ describe('dependency arrows — SPEC §7.8', () => {
   it('arrowhead points right at the successor start', () => {
     expect(arrowHead({ x: 140, y: 54 })).toBe('M140,54 l-4,-3 v6 z');
   });
+
+  it('FF: right from the bar end past the later end, down, back into the successor end; the head points left', () => {
+    expect(linkPath('FF', { x: 100, y: 18 }, { x: 140, y: 54 }, 36)).toBe('M100,18 L145,18 Q148,18 148,21 L148,51 Q148,54 145,54 L140,54');
+    expect(linkPath('FF', { x: 140, y: 18 }, { x: 100, y: 54 }, 36)).toMatch(/^M140,18 L145,18 Q148,18 148,21 .* L100,54$/);
+    expect(arrowHead({ x: 140, y: 54 }, true)).toBe('M140,54 l4,-3 v6 z');
+  });
 });

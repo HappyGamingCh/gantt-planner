@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_COLUMNS, GRID_WIDTH } from '../../src/config';
-import { autoGridWidth, columnsWidth, gridTemplate, OPTIONAL, visibleColumns } from '../../src/ui/grid/columns';
+import { computePlan } from '../../src/engine/compute';
+import { rowsOf } from '../../src/store/selectors';
+import { autoGridWidth, columnsWidth, gridTemplate, isCalcCell, OPTIONAL, visibleColumns } from '../../src/ui/grid/columns';
+import { makeProject, makeTask } from '../engine/helpers';
 
 const plan = visibleColumns(DEFAULT_COLUMNS.Plan);
 const track = visibleColumns(DEFAULT_COLUMNS.Track);
@@ -27,5 +30,18 @@ describe('grid columns — SPEC §6, §7.3, §7.7', () => {
 
   it('Remarks keep their line breaks: a multi-line editor', () => {
     expect(OPTIONAL.find((c) => c.key === 'remarks')?.editor).toBe('multiline');
+  });
+
+  it('a linked Start, and the Finish of a task with an FF link, are calculated cells (§7.7)', () => {
+    const p = {
+      project: makeProject(),
+      tasks: [makeTask(1, { plannedDuration: 3 }), makeTask(2, { plannedDuration: 1, predecessorsText: '1' }), makeTask(3, { plannedDuration: 1, predecessorsText: '1FF' })],
+      resources: [],
+      holidays: [],
+    };
+    const rows = rowsOf(p, computePlan(p));
+    const calc = (key: string) => rows.map((row) => isCalcCell(row, plan.find((c) => c.key === key)!));
+    expect(calc('start')).toEqual([false, true, true]);
+    expect(calc('finish')).toEqual([false, false, true]);
   });
 });

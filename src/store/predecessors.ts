@@ -18,14 +18,14 @@ export function withoutLinks(text: string, predIds: ReadonlySet<number>): string
   return kept.length === tokens.length ? text : textOf(kept);
 }
 
-/** The ID a token starts with (`20FF` → 20), if it starts with digits. */
+/** The ID a token starts with (`20SF` → 20), if it starts with digits. */
 function leadingId(raw: string): number | undefined {
   const digits = /^\d+/.exec(raw)?.[0];
   return digits === undefined ? undefined : Number(digits);
 }
 
 /**
- * Rewrites predecessor IDs (Renumber); returns `text` unchanged when nothing maps. FF/SF links can't be read but
+ * Rewrites predecessor IDs (Renumber); returns `text` unchanged when nothing maps. SF links can't be read but
  * name a task: their ID is rewritten too, the rest stays as typed.
  */
 export function renumberLinks(text: string, ids: ReadonlyMap<number, number>): string {

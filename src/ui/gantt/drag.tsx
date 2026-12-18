@@ -6,7 +6,7 @@ import { useCallback, useState, type PointerEvent as ReactPointerEvent } from 'r
 import { dayOf, finishHalf, halfOf, isAfternoon, type Calendar } from '../../engine/calendar';
 import { finishFrom, finishesMidday } from '../../engine/schedule';
 import type { ISODate, TaskResult } from '../../engine/types';
-import { editTask } from '../../store/edit';
+import { editTask, finishSetByLink } from '../../store/edit';
 import type { Row } from '../../store/selectors';
 import { formatDateLong, formatDays, withHalf } from '../common/format';
 import type { Point } from './arrows';
@@ -88,6 +88,15 @@ export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Cale
 /** A task with predecessors gets its start from them: its bar doesn't move (releasing explains why). */
 export const movable = (r: TaskResult) => r.links.length === 0 && !r.summary; // a major task follows its tasks (§5.12)
 
+/** A task with an FF link gets its finish from it: its right edge doesn't drag (releasing explains why, §7.8). */
+export const resizable = (r: TaskResult) => !finishSetByLink(r);
+
+/** Whether this drag can't change the bar, and why. */
+function lockOf(drag: Drag): string | null {
+  if (drag.kind === 'move') return movable(drag.row.r) ? null : 'Set by predecessors — add lag to delay';
+  return resizable(drag.row.r) ? null : 'Finish set by predecessors — change Duration, or add lag to delay';
+}
+
 /** The drag in progress, and the handler that starts one from a press on a bar or its right edge. */
 export function useBarDrag(scale: GanttScale, cal: Calendar) {
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -137,8 +146,10 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
         setDrag(null);
         if (!apply || !current || current.days === 0) return;
         const dates = dragDates(row.r, kind, current.days, cal);
-        if (kind === 'resize') editTask(row.task.id, 'plannedDuration', dates.duration);
-        else editTask(row.task.id, 'plannedStart', { date: dates.start, afternoon: dates.startPM === true }); // linked: the rule's toast says why
+        // Locked (a linked start, an FF task's finish): the edit is refused and the rule's toast says why.
+        if (kind === 'move') editTask(row.task.id, 'plannedStart', { date: dates.start, afternoon: dates.startPM === true });
+        else if (resizable(row.r)) editTask(row.task.id, 'plannedDuration', dates.duration);
+        else editTask(row.task.id, 'plannedFinish', dates.finish);
       };
       const up = () => end(true);
       const cancel = () => end(false);
@@ -163,7 +174,7 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
 /** Where the bar would go, drawn over the chart. */
 export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; top: number; rowHeight: number; scale: GanttScale; cal: Calendar }) {
   const { r } = drag.row;
-  if (drag.kind === 'move' && !movable(r)) return null;
+  if (lockOf(drag) !== null) return null;
   const { start, finish, startPM, finishMidday } = dragDates(r, drag.kind, drag.days, cal);
   const mid = top + rowHeight / 2;
   if (r.plannedDuration === 0) {
@@ -178,14 +189,14 @@ export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; to
 /** Dates under the pointer while dragging. */
 export function DragTip({ drag, cal }: { drag: Drag; cal: Calendar }) {
   const { r } = drag.row;
-  const locked = drag.kind === 'move' && !movable(r);
+  const locked = lockOf(drag);
   const { start, finish, duration, startPM, finishMidday } = dragDates(r, drag.kind, drag.days, cal);
   const from = withHalf(formatDateLong(start), startPM, 'afternoon');
   const to = withHalf(formatDateLong(finish), finishMidday, 'midday');
   return (
     <FloatingTip at={drag.at} className="gantt-tip drag-tip" role="status">
-      {locked ? (
-        'Set by predecessors — add lag to delay'
+      {locked !== null ? (
+        locked
       ) : (
         <>
           <strong>{duration === 0 || (start === finish && !startPM && !finishMidday) ? from : `${from} → ${to}`}</strong>

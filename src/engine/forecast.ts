@@ -1,7 +1,7 @@
 // Forecast (SPEC §5.6), counted in half days (§5.1).
 import type { Actuals } from './actuals';
 import { dayOf, endOfDayOf, finishHalf, halfOf, morningOf, type Calendar, type Half } from './calendar';
-import { finishFrom, halvesOf, linkHalf, type Planned } from './schedule';
+import { ffFinish, finishFrom, halvesOf, linkHalf, placesFinish, type Planned } from './schedule';
 import type { ISODate, Link, Task } from './types';
 
 export interface Forecast {
@@ -45,11 +45,15 @@ export function computeForecast(
       s = halfOf(act.calcStart);
       f = plan.startMs ? halfOf(act.calcFinish) : finishHalf(act.calcFinish);
     } else if (act.calcStart !== undefined) {
-      // In progress: not moved by predecessors. Remaining work runs from R (or from a future actual start).
+      // In progress: not moved by predecessors. Remaining work runs from R (or from a future actual start), and no
+      // earlier than its FF links allow: an FF link isn't met until the task finishes.
       s = halfOf(act.calcStart);
       const from = act.calcStart > statusDate ? cal.snapHalf(s) : r;
       if (milestone) f = plan.startMs ? from : endOfDayOf(from); // only a milestone with a future Actual Start (§5.5)
       else f = cal.addHalves(from, remainingHalves(plan.duration, act.progress) - 1);
+      for (const link of calcLinks.get(task.id) ?? []) {
+        if (placesFinish(link, milestone)) f = Math.max(f, ffFinish(link, placed(link.predId), cal));
+      }
     } else if (milestone && !plan.startMs) {
       // Not started, an end milestone (§5.4): the end of its planned finish half, R's day, and every link's.
       const sameDay = morningOf(plan.s) === morningOf(plan.f) && cal.snapHalf(plan.f) === plan.f;
@@ -57,9 +61,14 @@ export function computeForecast(
       for (const link of calcLinks.get(task.id) ?? []) f = Math.max(f, linkHalf(link, placed(link.predId), true, true, cal));
       s = morningOf(f);
     } else {
-      // Not started: no earlier than its planned start, R, and every predecessor's forecast.
+      // Not started: no earlier than its planned start, R, and every predecessor's forecast (an FF link: the start
+      // that makes it finish in the link's half).
       s = Math.max(cal.snapHalf(plan.s), r);
-      for (const link of calcLinks.get(task.id) ?? []) s = Math.max(s, linkHalf(link, placed(link.predId), false, milestone, cal));
+      const back = halvesOf(plan.duration) - 1;
+      for (const link of calcLinks.get(task.id) ?? []) {
+        const pred = placed(link.predId);
+        s = Math.max(s, placesFinish(link, milestone) ? cal.addHalves(ffFinish(link, pred, cal), -back) : linkHalf(link, pred, false, milestone, cal));
+      }
       f = finishFrom(s, plan.duration, cal);
     }
     forecast.set(task.id, { start: dayOf(s), finish: dayOf(f), s, f });

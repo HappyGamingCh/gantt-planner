@@ -11,7 +11,7 @@ describe('predecessor text edits — SPEC §5.2, §8', () => {
 
   it('keeps tokens it cannot read', () => {
     expect(withLink('3, abc', { predId: 4, type: 'FS', lag: 0 })).toBe('3, abc, 4');
-    expect(withoutLinks('3, abc, 4FF', new Set([3]))).toBe('abc, 4FF');
+    expect(withoutLinks('3, abc, 4SF', new Set([3]))).toBe('abc, 4SF');
   });
 
   it('removes links; leaves text alone when nothing is removed', () => {
@@ -19,19 +19,20 @@ describe('predecessor text edits — SPEC §5.2, §8', () => {
     expect(withoutLinks('3 , 4', new Set([9]))).toBe('3 , 4');
   });
 
-  it('renumbers references, FF/SF links included (the rest as typed)', () => {
+  it('renumbers references, SF links included (the rest as typed)', () => {
     expect(renumberLinks('10, 12SS+1, x', new Map([[10, 1], [12, 2]]))).toBe('1, 2SS+1, x');
     expect(renumberLinks('5', new Map([[10, 1]]))).toBe('5');
-    expect(renumberLinks('20ff+2, 10', new Map([[20, 2], [10, 1]]))).toBe('2ff+2, 1');
+    expect(renumberLinks('20ff+2, 10', new Map([[20, 2], [10, 1]]))).toBe('2FF+2, 1'); // FF is a link: canonical
+    expect(renumberLinks('20sf+2, 10', new Map([[20, 2], [10, 1]]))).toBe('2sf+2, 1');
     expect(renumberLinks('20 SF', new Map([[20, 2]]))).toBe('2 SF');
   });
 
   it('finds the references Renumber would give another meaning', () => {
     const tasks = [
       makeTask(10),
-      makeTask(20, { predecessorsText: '10FF, 10' }), // fine: FF to a task that exists
+      makeTask(20, { predecessorsText: '10SF, 10' }), // fine: SF to a task that exists
       makeTask(30, { predecessorsText: '20, 3' }), // 3 doesn't exist
-      makeTask(40, { predecessorsText: '7SF' }), // FF/SF to a missing task
+      makeTask(40, { predecessorsText: '7SF' }), // SF to a missing task
       makeTask(50, { predecessorsText: '2 weeks' }), // unreadable, with a number
       makeTask(60, { predecessorsText: 'TBD, 50' }), // unreadable, no number: kept as typed
     ];
