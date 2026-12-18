@@ -2,13 +2,19 @@
 // The dialog holds the drafts; the functions here are pure, except openSettings and applySettings.
 import { RESOURCE_PALETTE } from '../config';
 import { addDays, isPlanDate, toDayNumber } from '../engine/dates';
-import type { Holiday, ISODate, Plan, Resource, Task } from '../engine/types';
+import { hoursProblem } from '../engine/hours';
+import type { Change, Holiday, ISODate, Plan, Resource, Task, TimeSettings } from '../engine/types';
 import { cleanName } from '../excel/cells';
 import { DATE_RANGE_MESSAGE, rootsOnProjectStart } from './edit';
 import { reportMoved } from './mode';
 import { assigneeKey } from './selectors';
 import { showToast, useStore } from './store';
 import { commit } from './undo';
+import { convertPlan, unitChanges } from './units';
+
+/** The same unit and working hours (§5.14). */
+const sameTime = (a: TimeSettings | undefined, b: TimeSettings | undefined) =>
+  a?.unit === b?.unit && a?.hoursPerDay === b?.hoursPerDay && a?.workStart === b?.workStart && a?.breakStart === b?.breakStart && a?.breakEnd === b?.breakEnd;
 
 const { getState: get, setState: set } = useStore;
 
@@ -162,6 +168,8 @@ export interface SettingsDraft {
   /** The resource drafts when the dialog opened, and now. */
   initialResources: ResourceDraft[];
   resources: ResourceDraft[];
+  /** The unit and working hours (§5.14); undefined leaves a plan without them a days plan with none. */
+  time?: TimeSettings;
 }
 
 /**
@@ -176,6 +184,16 @@ export function applySettings(draft: SettingsDraft): boolean {
     return false;
   }
   if (firstNameProblem(draft.resources) >= 0) return false;
+  const time = draft.time;
+  const timeProblem = time?.unit === 'Hours' ? hoursProblem(time) : null;
+  if (timeProblem) {
+    showToast(timeProblem);
+    return false;
+  }
+  if (time && unitChanges(plan.project.time, time) && plan.project.mode === 'Track') {
+    showToast('Switch to Plan mode to change the unit');
+    return false;
+  }
 
   const old = plan.project;
   const projectStart = draft.projectStart || old.projectStart;
@@ -186,25 +204,39 @@ export function applySettings(draft: SettingsDraft): boolean {
     if (workingDays) project.workingDays = workingDays;
     else delete project.workingDays;
   }
+  // §5.14: the unit and hours, set in the app from now on (text the reader couldn't use goes when they change).
+  const timeChanged = time !== undefined && !sameTime(time, old.time);
+  if (timeChanged) {
+    project.time = time;
+    delete project.timeText;
+  }
+  const converting = time !== undefined && unitChanges(old.time, time);
   const holidays = sortedHolidays(draft.holidays.map((h) => ({ date: h.date, description: h.description.trim() })));
-  const calendarChanged = !sameDays(workingDays, old.workingDays) || !sameHolidays(holidays, sortedHolidays(plan.holidays));
+  const calendarChanged = timeChanged || !sameDays(workingDays, old.workingDays) || !sameHolidays(holidays, sortedHolidays(plan.holidays));
   const moving = draft.moveRoots && old.mode === 'Plan' && projectStart !== old.projectStart;
   const move = new Set(moving ? rootsOnProjectStart(plan, result).map((t) => t.id) : []);
 
   const before = new Map(result.tasks.map((r) => [r.id, r]));
+  let conversions: Change[] = [];
   commit(
     (p) => {
       const next = applyResourceDrafts(p, draft.initialResources, draft.resources);
-      return {
+      const updated = {
         ...next,
-        project,
+        project: converting ? { ...project, time: old.time } : project,
         // The file's order is kept until the list changes; then it is the sorted list
         holidays: sameHolidays(holidays, sortedHolidays(p.holidays)) ? p.holidays : holidays,
         tasks: move.size > 0 ? next.tasks.map((t) => (move.has(t.id) ? { ...t, plannedStart: projectStart } : t)) : next.tasks,
       };
+      if (!converting) return updated;
+      // A new unit converts every duration, lag and planned time (§5.14), each listed in Changes.
+      const converted = convertPlan(updated, time!);
+      conversions = converted.changes;
+      return { ...converted.plan, project: { ...converted.plan.project, ...project, time: time! } };
     },
     { dialog: null },
   );
+  if (conversions.length > 0) set({ changes: [...get().changes, ...conversions] });
   // A new calendar moves planned dates in Plan mode (a new Project Start moves only what the user asked to move).
   if (calendarChanged) reportMoved(before);
   return true;

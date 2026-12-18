@@ -1,13 +1,15 @@
 // Status & variance (SPEC §5.7).
-import { dayOf, type Calendar, type Half } from './calendar';
+import type { Calendar, Slot } from './calendar';
 import type { Status } from './types';
 
 /**
  * Working days from Planned Finish to the actual/forecast finish (halves ÷ 2); positive = late. A completed task
- * compares days: actual dates are whole days, so a 0.5-day task finished on its planned day is on time.
+ * compares days: actual dates are whole days, so a 0.5-day task finished on its planned day is on time. An hours plan
+ * counts hours, also for a completed task: its actual times are exact (§5.14).
  */
-export function taskVariance(plannedFinish: Half, finishRef: Half, completed: boolean, cal: Calendar): number {
-  return completed ? cal.workdayDiff(dayOf(plannedFinish), dayOf(finishRef)) : cal.halfDiff(plannedFinish, finishRef) / 2;
+export function taskVariance(plannedFinish: Slot, finishRef: Slot, completed: boolean, cal: Calendar): number {
+  if (cal.time.unit === 'Hours') return cal.slotDiff(plannedFinish, finishRef);
+  return completed ? cal.workdayDiff(cal.dayOf(plannedFinish), cal.dayOf(finishRef)) : cal.slotDiff(plannedFinish, finishRef) / 2;
 }
 
 export function taskStatus(completed: boolean, variance: number, started: boolean): Status {

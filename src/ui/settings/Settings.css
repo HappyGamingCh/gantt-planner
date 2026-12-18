@@ -289,3 +289,27 @@
 .resource-list + .btn {
   margin-top: var(--sp-1);
 }
+
+/* General › hours plan (§7.14): the working-hours fields in a row under the unit */
+.settings-hours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.settings-hours .field input[type='number'] {
+  width: 64px;
+}
+
+.settings-break {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.settings-hours .settings-hint,
+.settings-hours .settings-error {
+  flex-basis: 100%;
+  margin: 0;
+}

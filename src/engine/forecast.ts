@@ -1,15 +1,15 @@
-// Forecast (SPEC §5.6), counted in half days (§5.1).
-import type { Actuals } from './actuals';
-import { dayOf, endOfDayOf, finishHalf, halfOf, morningOf, type Calendar, type Half } from './calendar';
+// Forecast (SPEC §5.6), counted in slots (§5.1): half days, or an hours plan's hours (§5.14).
+import { statusSlotOf, type Actuals } from './actuals';
+import type { Calendar, Slot } from './calendar';
 import { ffFinish, finishFrom, halvesOf, linkHalf, placesFinish, type Planned } from './schedule';
 import type { ISODate, Link, Task } from './types';
 
 export interface Forecast {
   start: ISODate;
   finish: ISODate;
-  /** Halves, as Planned's: a start milestone's f is the start of its half. */
-  s: Half;
-  f: Half;
+  /** Slots, as Planned's: a start milestone's f is the start of its slot. */
+  s: Slot;
+  f: Slot;
 }
 
 /**
@@ -21,6 +21,12 @@ export function remainingHalves(duration: number, progress: number): number {
   return Number.isInteger(duration) ? 2 * Math.max(1, Math.ceil(left / 200)) : Math.max(1, Math.ceil(left / 100));
 }
 
+/** Remaining work in slots: a days plan's halves (above), an hours plan's whole hours, at least one (§5.14). */
+export function remainingSlots(duration: number, progress: number, cal: Calendar): number {
+  if (cal.time.unit !== 'Hours') return remainingHalves(duration, progress);
+  return Math.max(1, Math.ceil((cal.slotsOf(duration) * (100 - progress)) / 100));
+}
+
 export function computeForecast(
   order: readonly Task[],
   calcLinks: Map<number, Link[]>,
@@ -29,8 +35,10 @@ export function computeForecast(
   statusDate: ISODate,
   cal: Calendar,
   cancelled: ReadonlySet<number> = new Set(),
+  statusSlot: Slot = statusSlotOf(statusDate, undefined, cal),
 ): Map<number, Forecast> {
-  const r = halfOf(cal.nextWorkday(statusDate)); // R: the first half remaining work can happen in
+  const r = cal.snapSlot(statusSlot + 1); // R: the first working slot remaining work can happen in
+  const hours = cal.time.unit === 'Hours';
   const forecast = new Map<number, Forecast>();
   const placed = (id: number) => ({ ...forecast.get(id)!, startMs: planned.get(id)!.startMs });
 
@@ -41,42 +49,45 @@ export function computeForecast(
     // A cancelled task (§5.13) keeps its place among the links, placed like a task not started: no work waits for it,
     // so neither the status date nor its progress and actual dates move it.
     const cancel = cancelled.has(task.id);
-    let s: Half;
-    let f: Half;
+    let s: Slot;
+    let f: Slot;
 
     if (!cancel && act.calcStart !== undefined && act.calcFinish !== undefined) {
-      // Completed: actual dates are whole days (§5.5).
-      s = halfOf(act.calcStart);
-      f = plan.startMs ? halfOf(act.calcFinish) : finishHalf(act.calcFinish);
+      // Completed: actual dates are whole days in a days plan (§5.5), an hours plan's carry their hours (§5.14). A start
+      // milestone sits at the start of its day (a days plan) or of the hour after the one it ended (an hours plan).
+      s = act.startSlot!;
+      f = plan.startMs ? (cal.time.unit === 'Hours' ? act.finishSlot! + 1 : cal.startOfDay(act.finishSlot!)) : act.finishSlot!;
     } else if (!cancel && act.calcStart !== undefined) {
       // In progress: not moved by predecessors. Remaining work runs from R (or from a future actual start), and no
       // earlier than its FF links allow: an FF link isn't met until the task finishes.
-      s = halfOf(act.calcStart);
-      const from = act.calcStart > statusDate ? cal.snapHalf(s) : r;
-      if (milestone) f = plan.startMs ? from : endOfDayOf(from); // only a milestone with a future Actual Start (§5.5)
-      else f = cal.addHalves(from, remainingHalves(plan.duration, act.progress) - 1);
+      s = act.startSlot!;
+      const from = s > statusSlot ? cal.snapSlot(s) : r;
+      // Only a milestone with a future Actual Start (§5.5): at the end of its day, or of its hour in an hours plan.
+      if (milestone) f = plan.startMs || hours ? from : cal.endOfDay(from);
+      else f = cal.addSlots(from, remainingSlots(plan.duration, act.progress, cal) - 1);
       for (const link of calcLinks.get(task.id) ?? []) {
         if (placesFinish(link, milestone)) f = Math.max(f, ffFinish(link, placed(link.predId), cal));
       }
     } else if (milestone && !plan.startMs) {
-      // Not started, an end milestone (§5.4): the end of its planned finish half, R's day, and every link's.
-      const sameDay = morningOf(plan.s) === morningOf(plan.f) && cal.snapHalf(plan.f) === plan.f;
-      f = sameDay ? plan.f : endOfDayOf(cal.snapHalf(plan.s));
-      if (!cancel) f = Math.max(f, endOfDayOf(r));
+      // Not started, an end milestone (§5.4): the end of its planned finish slot, R's day (an hours plan: R's hour, as
+      // a milestone sits at the end of an hour, §5.14), and every link's.
+      const sameDay = cal.startOfDay(plan.s) === cal.startOfDay(plan.f) && cal.snapSlot(plan.f) === plan.f;
+      f = sameDay ? plan.f : cal.endOfDay(cal.snapSlot(plan.s));
+      if (!cancel) f = Math.max(f, hours ? r : cal.endOfDay(r));
       for (const link of calcLinks.get(task.id) ?? []) f = Math.max(f, linkHalf(link, placed(link.predId), true, true, cal));
-      s = morningOf(f);
+      s = cal.startOfDay(f);
     } else {
       // Not started: no earlier than its planned start, R, and every predecessor's forecast (an FF link: the start
-      // that makes it finish in the link's half).
-      s = cancel ? cal.snapHalf(plan.s) : Math.max(cal.snapHalf(plan.s), r);
-      const back = halvesOf(plan.duration) - 1;
+      // that makes it finish in the link's slot).
+      s = cancel ? cal.snapSlot(plan.s) : Math.max(cal.snapSlot(plan.s), r);
+      const back = cal.slotsOf(plan.duration) - 1;
       for (const link of calcLinks.get(task.id) ?? []) {
         const pred = placed(link.predId);
-        s = Math.max(s, placesFinish(link, milestone) ? cal.addHalves(ffFinish(link, pred, cal), -back) : linkHalf(link, pred, false, milestone, cal));
+        s = Math.max(s, placesFinish(link, milestone) ? cal.addSlots(ffFinish(link, pred, cal), -back) : linkHalf(link, pred, false, milestone, cal));
       }
       f = finishFrom(s, plan.duration, cal);
     }
-    forecast.set(task.id, { start: dayOf(s), finish: dayOf(f), s, f });
+    forecast.set(task.id, { start: cal.dayOf(s), finish: cal.dayOf(f), s, f });
   }
   return forecast;
 }

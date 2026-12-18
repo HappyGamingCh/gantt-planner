@@ -4,7 +4,7 @@ import { planCalendar } from '../../engine/compute';
 import { addDays, dayOfWeek, toDayNumber } from '../../engine/dates';
 import type { AssigneeSummary, ComputeResult, ISODate, Plan, SCurvePoint } from '../../engine/types';
 import type { Row } from '../../store/selectors';
-import { formatDateLong, formatPct, formatPts, formatSigned, formatVariance, plural } from '../common/format';
+import { formatDateLong, formatPct, formatPts, formatSigned, formatVariance, plural, unitOf, withClock } from '../common/format';
 
 export const isMilestone = ({ r }: Row) => r.plannedDuration === 0;
 const started = ({ r }: Row) => r.actualStart !== undefined || r.progress > 0;
@@ -74,7 +74,8 @@ export function keyMessages(result: ComputeResult, rows: readonly Row[], sd: ISO
   if (s.counts.total === 0) return ['No tasks yet.'];
   const slip = Math.abs(s.finishVariance);
   const done = rows.length > 0 && rows.every((row) => row.r.status === 'Completed');
-  const finish = `${done ? 'Finished on' : 'Forecast finish is'} ${formatDateLong(s.forecastFinish)}`;
+  const finish = `${done ? 'Finished on' : 'Forecast finish is'} ${withClock(formatDateLong(s.forecastFinish), s.forecastFinishTime)}`;
+  const unit = s.plannedStartTime !== undefined ? 'working hour' : 'working day'; // an hours plan counts hours (§5.14)
   const late = lateTasks(rows.filter((row) => !isMilestone(row)));
   const worst = late[0];
   const inside = inWindow(sd, days);
@@ -86,9 +87,9 @@ export function keyMessages(result: ComputeResult, rows: readonly Row[], sd: ISO
     `Overall progress is ${formatPct(s.actualPct)} against a plan of ${formatPct(s.plannedPct)} (${formatPts(s.variancePts)}, ${s.state}).`,
     s.finishVariance === 0
       ? `${finish}, on the planned finish date.`
-      : `${finish}, ${plural(slip, 'working day')} ${s.finishVariance > 0 ? 'after' : 'before'} the planned finish.`,
+      : `${finish}, ${plural(slip, unit)} ${s.finishVariance > 0 ? 'after' : 'before'} the planned finish.`,
     worst
-      ? `${plural(late.length, 'task')} ${late.length === 1 ? 'is' : 'are'} late; the largest delay is #${worst.task.id} ${worst.task.name} (${formatVariance(worst.r.variance)}).`
+      ? `${plural(late.length, 'task')} ${late.length === 1 ? 'is' : 'are'} late; the largest delay is #${worst.task.id} ${worst.task.name} (${formatVariance(worst.r.variance, unitOf(worst.r))}).`
       : 'No tasks are late.',
     `Last 7 days: ${pct(s.weekActualDelta)} actual vs ${pct(s.weekPlannedDelta)} planned.`,
   ];

@@ -9,34 +9,40 @@ export interface ParsedToken {
   error?: 'bad' | 'unsupported';
 }
 
-const TOKEN_RE = /^(\d+)(FS|SS|FF|SF)?(?:([+-])(\d+(?:\.\d*)?|\.\d+)D?)?$/;
+const TOKEN_RE = /^(\d+)(FS|SS|FF|SF)?(?:([+-])(\d+(?:\.\d*)?|\.\d+)(D|H)?)?$/;
 
 /**
  * Splits on `,`, `;` and line breaks, ignores whitespace inside an item and empty items, and parses each token.
  * Whitespace between two numbers (`3 4`) is invalid rather than read as `34`, and so is a lag beyond MAX_DAYS or one
- * that isn't a whole number of half days (`3+0.3`, §5.2).
+ * that isn't a whole number of half days (`3+0.3`, §5.2). `hoursPerDay`: an hours plan's (§5.14), where a lag is whole
+ * hours (`h` allowed) or, typed with `d`, working days that come to whole hours; a days plan has no `h`.
  */
-export function parsePredecessors(text: string): ParsedToken[] {
+export function parsePredecessors(text: string, hoursPerDay?: number): ParsedToken[] {
   const tokens: ParsedToken[] = [];
   for (const part of text.split(/[,;\r\n]/)) {
     const raw = part.trim();
     if (raw === '') continue;
     const m = /\d\s+\d/.test(raw) ? null : TOKEN_RE.exec(raw.replace(/\s+/g, '').toUpperCase());
     const lag = m?.[4] === undefined ? 0 : Number(m[4]) * (m[3] === '-' ? -1 : 1);
-    if (!m || Math.abs(lag) > MAX_DAYS || !Number.isInteger(lag * 2)) {
+    const days = m?.[5] === 'D' && hoursPerDay !== undefined; // an hours plan's lag in days
+    const valid =
+      hoursPerDay === undefined
+        ? m?.[5] !== 'H' && Math.abs(lag) <= MAX_DAYS && Number.isInteger(lag * 2)
+        : Math.abs(days ? lag : lag / hoursPerDay) <= MAX_DAYS && Number.isInteger(days ? Math.round(lag * hoursPerDay * 1e6) / 1e6 : lag);
+    if (!m || !valid) {
       tokens.push({ raw, error: 'bad' });
     } else if (m[2] === 'SF') {
       tokens.push({ raw, error: 'unsupported' });
     } else {
-      tokens.push({ raw, link: { predId: Number(m[1]), type: (m[2] ?? 'FS') as LinkType, lag: lag || 0 } });
+      tokens.push({ raw, link: { predId: Number(m[1]), type: (m[2] ?? 'FS') as LinkType, lag: lag || 0, ...(days && lag !== 0 ? { unit: 'd' as const } : {}) } });
     }
   }
   return tokens;
 }
 
-/** Canonical form: `3` · `3FS+2` · `3FS+0.5` · `5SS` · `5SS-1` · `4FF` · `4FF+1`. */
+/** Canonical form: `3` · `3FS+2` · `3FS+0.5` · `5SS` · `5SS-1` · `4FF` · `4FF+1`; an hours plan's lag in days `3FS+1d`. */
 export function formatLink(link: Link): string {
-  const lag = link.lag === 0 ? '' : `${link.lag > 0 ? '+' : '-'}${Math.abs(link.lag)}`;
+  const lag = link.lag === 0 ? '' : `${link.lag > 0 ? '+' : '-'}${Math.abs(link.lag)}${link.unit ?? ''}`;
   if (link.type === 'FS') return lag === '' ? String(link.predId) : `${link.predId}FS${lag}`;
   return `${link.predId}${link.type}${lag}`;
 }
@@ -57,8 +63,8 @@ export interface Graph {
   successorsText: Map<number, string>;
 }
 
-/** `summaries`: major tasks (§5.12), left out of `tasks`; naming one as a predecessor is E_SUMMARY_LINK. */
-export function buildGraph(tasks: readonly Task[], issues: Issue[], changes: Change[], summaries: ReadonlySet<number> = new Set()): Graph {
+/** `summaries`: major tasks (§5.12), left out of `tasks`; naming one as a predecessor is E_SUMMARY_LINK. `hoursPerDay`: an hours plan's (§5.14). */
+export function buildGraph(tasks: readonly Task[], issues: Issue[], changes: Change[], summaries: ReadonlySet<number> = new Set(), hoursPerDay?: number): Graph {
   const ids = new Set(tasks.map((t) => t.id));
   const links = new Map<number, Link[]>();
   const predecessorsText = new Map<number, string>();
@@ -66,7 +72,7 @@ export function buildGraph(tasks: readonly Task[], issues: Issue[], changes: Cha
   for (const task of tasks) {
     const valid: Link[] = [];
     let hasIssue = false;
-    for (const token of parsePredecessors(task.predecessorsText)) {
+    for (const token of parsePredecessors(task.predecessorsText, hoursPerDay)) {
       const link = token.link;
       if (!link) {
         hasIssue = true;
@@ -192,7 +198,7 @@ function topologicalOrder(tasks: readonly Task[], calcLinks: Map<number, Link[]>
 function successors(tasks: readonly Task[], links: Map<number, Link[]>): Map<number, string> {
   const lists = new Map<number, Link[]>(tasks.map((t) => [t.id, []]));
   for (const s of tasks) {
-    for (const l of links.get(s.id) ?? []) lists.get(l.predId)?.push({ predId: s.id, type: l.type, lag: l.lag });
+    for (const l of links.get(s.id) ?? []) lists.get(l.predId)?.push({ ...l, predId: s.id });
   }
   return new Map([...lists].map(([id, list]) => [id, formatLinks(list)]));
 }

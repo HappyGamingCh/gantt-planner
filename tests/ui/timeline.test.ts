@@ -6,7 +6,24 @@ import { SAMPLE_STATUS_DATE, sampleData, sampleHolidays } from '../../src/sample
 import { rowsOf } from '../../src/store/selectors';
 import { MarkLabel, TrackMark } from '../../src/ui/gantt/bars';
 import { CORNER_RESERVE } from '../../src/ui/gantt/GanttCorner';
-import { chipWidth, daysOff, fillScale, fittedScale, gridColumns, layoutChips, makeScale, monthLabelOffset, monthSegments, showsHolidays, showsWeekends, weekendDays } from '../../src/ui/gantt/scale';
+import {
+  chipWidth,
+  daySegments,
+  daysOff,
+  fillScale,
+  fittedScale,
+  gridColumns,
+  hourSegments,
+  layoutChips,
+  makeScale,
+  monthLabelOffset,
+  monthSegments,
+  showsHolidays,
+  showsWeekends,
+  timeX,
+  weekendDays,
+  zoomFor,
+} from '../../src/ui/gantt/scale';
 import { Timeline } from '../../src/ui/gantt/Timeline';
 import { quarterIn } from '../../src/ui/main/scroll';
 
@@ -19,13 +36,44 @@ const count = (html: string, s: string) => html.split(s).length - 1;
 describe('grid lines — SPEC §7.8', () => {
   it('day detail: a line at every day boundary, Mondays apart so weeks still read', () => {
     // Wed 30 Sep → Tue 13 Oct: Mondays 5 and 12 Oct.
-    expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'day', 1000))).toEqual({ weeks: [5, 12], days: [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 13] });
+    expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'day', 1000))).toEqual({ weeks: [5, 12], days: [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 13], hours: [] });
     expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'fit', 280)).days).toHaveLength(11); // Fit at 20 px/day shows days
   });
 
   it('week and month detail: Mondays only', () => {
-    expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'week', 1000))).toEqual({ weeks: [5, 12], days: [] });
+    expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'week', 1000))).toEqual({ weeks: [5, 12], days: [], hours: [] });
     expect(gridColumns(makeScale('2026-09-30', '2026-10-13', 'month', 1000)).days).toEqual([]);
+  });
+});
+
+describe('the Hour zoom — SPEC §7.8, §5.14', () => {
+  // 8 hours from 08:00 with a 12:00–13:00 break.
+  const H8 = { unit: 'Hours' as const, hoursPerDay: 8, workStart: 480, breakStart: 720, breakEnd: 780 };
+
+  it('24 px per working hour, in an hours plan only; a days plan shows Day', () => {
+    const scale = makeScale('2026-11-02', '2026-11-03', 'hour', 1000, H8);
+    expect(scale).toMatchObject({ px: 192, detail: 'hour', width: 384 });
+    expect(makeScale('2026-11-02', '2026-11-03', 'hour', 1000)).toMatchObject({ px: 32, detail: 'day' });
+    expect(zoomFor('hour', undefined)).toBe('day');
+    expect(zoomFor('hour', H8)).toBe('hour');
+    expect(zoomFor('hour', { ...H8, unit: 'Days' })).toBe('day');
+  });
+
+  it('days on top, their working hours below; a line at each hour', () => {
+    expect(daySegments('2026-11-02', 2).map((s) => s.label)).toEqual(['Mon 2 Nov 2026', 'Tue 3 Nov 2026']);
+    expect(hourSegments(1, H8).map((s) => s.label)).toEqual(['08', '09', '10', '11', '13', '14', '15', '16']);
+    expect(hourSegments(2, H8)[9]).toEqual({ label: '09', day: 1.125, days: 0.125 });
+    const lines = gridColumns(makeScale('2026-11-02', '2026-11-03', 'hour', 1000, H8));
+    expect(lines.days).toEqual([1]);
+    expect(lines.hours).toHaveLength(14); // 7 inside each day
+  });
+
+  it('a time is drawn at its share of the working day, at every zoom', () => {
+    const hour = makeScale('2026-11-02', '2026-11-03', 'hour', 1000, H8);
+    expect([timeX(hour, '2026-11-02', 480), timeX(hour, '2026-11-02', 720), timeX(hour, '2026-11-02', 780), timeX(hour, '2026-11-03', 1020)]).toEqual([0, 96, 96, 384]);
+    const day = makeScale('2026-11-02', '2026-11-03', 'day', 1000, H8);
+    expect(timeX(day, '2026-11-02', 660)).toBe(12); // 3 of 8 hours of a 32 px day
+    expect(timeX(makeScale('2026-11-02', '2026-11-03', 'day', 1000), '2026-11-02', 660)).toBe(0); // a days plan: the day's edge
   });
 });
 

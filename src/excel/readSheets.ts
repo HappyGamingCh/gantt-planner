@@ -1,11 +1,13 @@
 // Reading the Project, Resources and Holidays sheets (SPEC §4.2, §4.4, §4.5, §4.7). Never throws on cell content.
+import { hoursPerDayOf } from '../engine/hours';
 import { makeIssue } from '../engine/issues';
 import { parsePredecessors } from '../engine/links';
 import type { Change, Holiday, ISODate, Issue, Project, Resource, Task } from '../engine/types';
-import { cellText, cleanName, formulaText, parseDate } from './cells';
+import { cellText, cleanName, formulaText, parseDate, timeOf } from './cells';
 import type { CellValue, Row, Worksheet } from './exceljs';
 import { BUDDHIST_ERA } from './readMessages';
 import { HOLIDAY_HEADERS, PROJECT_FIELDS, RESOURCE_HEADERS, headerColumns, headerKey, resourcesWithoutName, type ProjectField } from './schema';
+import { HOURS_FIELDS, readTimeSettings, type HoursField, type ReadTime } from './timeSettings';
 import { formatWorkingDays, parseWorkingDays } from './workingDays';
 
 /** Where a resource was read from (`Resource.source`): its row, and its name as read (lower case) to check the row still has it. */
@@ -29,6 +31,7 @@ export function readProject(
     const field = PROJECT_FIELDS.find((f) => headerKey(f) === key);
     if (row && field && !raw.has(field)) raw.set(field, row.findCell(2)?.value ?? null);
   }
+  const { time, bad } = readPlanTime(ws);
   const value = (field: ProjectField) => raw.get(field) ?? null;
   const change = (field: ProjectField, from: unknown, to: unknown, kind: Change['kind'], reason: string) =>
     changes.push({ field, from, to, kind, reason });
@@ -58,7 +61,7 @@ export function readProject(
     else change(field, undefined, fallback, 'filled', reason);
     return fallback;
   };
-  const rootStart = earliestRootStart(tasks);
+  const rootStart = earliestRootStart(tasks, hoursPerDayOf(time));
   const projectStart = dateField('Project Start', rootStart ?? today, rootStart ? 'Earliest start of the first tasks' : 'Today');
   const statusDate = dateField('Status Date', today, 'Today');
 
@@ -78,6 +81,14 @@ export function readProject(
     else if (days.length < 7) project.workingDays = days;
     if (days === null || daysCell !== formatWorkingDays(days)) project.workingDaysText = daysCell;
   }
+  // §4.7, §5.14: the unit and working hours; text that can't be read is written back as typed until set in the app.
+  if (time) project.time = time;
+  for (const b of bad) issues.push(makeIssue('W_BAD_HOURS', { field: b.field, text: b.text, fallback: b.fallback }));
+  if (bad.length > 0) project.timeText = Object.fromEntries(bad.map((b) => [TIME_TEXT_KEY[b.field], b.text]));
+  if (time?.unit === 'Hours') {
+    const statusTime = timeOf(value('Status Date'));
+    if (statusTime !== undefined) project.statusTime = statusTime;
+  }
   // Any other formula: its last value is used and Save writes that value (§4.8), so the formula goes. Say so (§5.3).
   const values: [ProjectField, string][] = [
     ['Project Name', project.name],
@@ -96,12 +107,26 @@ export function readProject(
   return project;
 }
 
+const TIME_TEXT_KEY = { 'Duration Unit': 'unit', 'Hours per Day': 'hoursPerDay', 'Work Starts': 'workStart', Break: 'break' } as const;
+
+/** The plan's unit and working hours from the Project sheet (§4.7); read before the tasks, whose times depend on them. */
+export function readPlanTime(ws: Worksheet | undefined): ReadTime {
+  const raw = new Map<HoursField, CellValue>();
+  for (let r = 1; ws && r <= ws.rowCount; r++) {
+    const row = ws.findRow(r);
+    const key = headerKey(cellText(row?.findCell(1)?.value));
+    const field = HOURS_FIELDS.find((f) => headerKey(f) === key);
+    if (row && field && !raw.has(field)) raw.set(field, row.findCell(2)?.value ?? null);
+  }
+  return readTimeSettings((f) => raw.get(f));
+}
+
 /** Earliest Planned Start of tasks without valid predecessors (§4.2). */
-function earliestRootStart(tasks: readonly Task[]): ISODate | undefined {
+function earliestRootStart(tasks: readonly Task[], hoursPerDay?: number): ISODate | undefined {
   const ids = new Set(tasks.map((t) => t.id));
   let earliest: ISODate | undefined;
   for (const task of tasks) {
-    const linked = parsePredecessors(task.predecessorsText).some((t) => t.link && t.link.predId !== task.id && ids.has(t.link.predId));
+    const linked = parsePredecessors(task.predecessorsText, hoursPerDay).some((t) => t.link && t.link.predId !== task.id && ids.has(t.link.predId));
     if (!linked && task.plannedStart !== undefined && (earliest === undefined || task.plannedStart < earliest)) earliest = task.plannedStart;
   }
   return earliest;

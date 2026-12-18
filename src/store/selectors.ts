@@ -1,7 +1,7 @@
 // Derived data for the views. Pure functions of the plan and the compute result.
 import { RESOURCE_PALETTE } from '../config';
 import { outlineOf } from '../engine/outline';
-import type { ComputeResult, Issue, IssueCode, Plan, Resource, Task, TaskResult } from '../engine/types';
+import type { ComputeResult, Issue, IssueCode, Plan, Resource, Task, TaskResult, TimeSettings } from '../engine/types';
 import { UNTITLED, type TasksLayout } from '../excel/read';
 import { keepsUnparsedText } from '../excel/write';
 import type { Filters, ReadIssue, State } from './store';
@@ -9,14 +9,17 @@ import type { Filters, ReadIssue, State } from './store';
 export interface Row {
   task: Task;
   r: TaskResult;
+  /** An hours plan's working hours (§5.14): its cells and bars show times. */
+  time?: TimeSettings;
 }
 
 /** Tasks in row order with their computed values. */
 export function rowsOf(plan: Plan, result: ComputeResult): Row[] {
   const byId = new Map(result.tasks.map((r) => [r.id, r]));
+  const time = plan.project.time?.unit === 'Hours' ? plan.project.time : undefined;
   return plan.tasks.flatMap((task) => {
     const r = byId.get(task.id);
-    return r ? [{ task, r }] : [];
+    return r ? [time ? { task, r, time } : { task, r }] : [];
   });
 }
 

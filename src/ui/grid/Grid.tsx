@@ -24,7 +24,7 @@ interface Props {
 }
 
 export function Grid({ rows, tasks, mode, shown, info, suggestions, selection }: Props) {
-  const columns = visibleColumns(shown);
+  const columns = visibleColumns(shown, rows[0]?.time !== undefined); // an hours plan's rows carry its hours (§7.7)
   const [active, setActive] = useState<Cell | null>(null);
   const [editing, setEditing] = useState<(Cell & { seed?: string; anchor: DOMRect }) | null>(null);
   const root = useRef<HTMLDivElement>(null);

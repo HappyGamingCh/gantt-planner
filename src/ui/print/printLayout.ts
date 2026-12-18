@@ -3,9 +3,9 @@
 import { TIMELINE_HEIGHT, type ColumnKey, type Paper } from '../../config';
 import type { Project } from '../../engine/types';
 import { assigneeKey, type AssigneeInfo, type Row } from '../../store/selectors';
-import { formatDate, formatDays, formatVariance } from '../common/format';
+import { formatDays, formatVariance, unitOf } from '../common/format';
 import { STATUS_LABEL, STATUS_SLUG } from '../common/status';
-import { visibleColumns, type Column } from '../grid/columns';
+import { dateText, visibleColumns, type Column } from '../grid/columns';
 
 /** CSS px for a length in mm (96 px per inch, as the browser prints). */
 const mm = (n: number) => (n * 96) / 25.4;
@@ -73,12 +73,13 @@ const RIGHT: readonly Column['key'][] = ['id', 'duration', 'progress', 'actualDu
  * ID, Task and the grid's visible columns for the mode, in the grid's order, at print widths. Columns that would leave
  * the chart less than MIN_CHART px are left out from the right; `left` names them. `width` includes the table's rule.
  */
-export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'], paper: Paper): { columns: PrintColumn[]; left: string[]; width: number } {
+export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'], paper: Paper, hours = false): { columns: PrintColumn[]; left: string[]; width: number } {
   const all = visibleColumns(shown).map(
     (c): PrintColumn => ({
       key: c.key,
       header: c.header(mode),
-      width: c.key === 'id' ? 32 : c.key === 'task' ? (paper === 'A3' ? 260 : 180) : WIDTH[c.key],
+      // An hours plan's dates carry a time (§7.7): its date columns are wider.
+      width: c.key === 'id' ? 32 : c.key === 'task' ? (paper === 'A3' ? 260 : 180) : WIDTH[c.key] + (hours && c.dateTime ? PRINT_TIME_EXTRA : 0),
       ...(RIGHT.includes(c.key) ? { align: 'right' as const } : {}),
     }),
   );
@@ -88,18 +89,22 @@ export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'],
   return { columns, left: all.slice(columns.length).map((c) => c.header), width: width() };
 }
 
+/** Width a time adds to a printed date column (` 13:00`). */
+const PRINT_TIME_EXTRA = 28;
+
 /** A cell's text as the grid shows it, on one line. */
-export function cellText(key: ColumnKey, { task, r }: Row): string {
-  const date = (d: string | undefined) => (d ? formatDate(d) : '');
+export function cellText(key: ColumnKey, row: Row): string {
+  const { task, r } = row;
+  const unit = unitOf(r);
   switch (key) {
     case 'assigned':
       return task.assigned.join(', ');
     case 'duration':
-      return formatDays(r.plannedDuration);
+      return formatDays(r.plannedDuration, unit);
     case 'start':
-      return formatDate(r.plannedStart);
+      return dateText(row, r.plannedStart, r.plannedStartTime, 'start');
     case 'finish':
-      return formatDate(r.plannedFinish);
+      return dateText(row, r.plannedFinish, r.plannedFinishTime, 'finish');
     case 'predecessors':
       return r.predecessorsText;
     case 'successors':
@@ -107,17 +112,17 @@ export function cellText(key: ColumnKey, { task, r }: Row): string {
     case 'progress':
       return `${r.progress}%`;
     case 'actualStart':
-      return date(r.actualStart);
+      return dateText(row, r.actualStart, r.actualStartTime, 'start');
     case 'actualFinish':
-      return date(task.actualFinish);
+      return dateText(row, task.actualFinish, r.actualFinishTime, 'finish');
     case 'actualDuration':
-      return r.actualDuration === undefined ? '' : formatDays(r.actualDuration);
+      return r.actualDuration === undefined ? '' : formatDays(r.actualDuration, unit);
     case 'forecastStart':
-      return r.status === 'Cancelled' ? '' : formatDate(r.forecastStart); // no forecast (§5.13)
+      return r.status === 'Cancelled' ? '' : dateText(row, r.forecastStart, r.forecastStartTime, 'start'); // no forecast (§5.13)
     case 'forecastFinish':
-      return r.status === 'Cancelled' ? '' : formatDate(r.forecastFinish);
+      return r.status === 'Cancelled' ? '' : dateText(row, r.forecastFinish, r.forecastFinishTime, 'finish');
     case 'variance':
-      return formatVariance(r.variance);
+      return formatVariance(r.variance, unit);
     case 'status':
       return STATUS_LABEL[r.status];
     case 'critical':

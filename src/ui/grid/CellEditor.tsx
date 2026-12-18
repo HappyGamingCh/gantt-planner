@@ -43,8 +43,9 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
   const recheck = () => setBadDate(halfTyped());
   const { finish, keys, ended } = useFinish(onCommit, onCancel);
   const hintId = useId();
-  const days = kind === 'number' ? parseDuration(value) : null;
-  const problem = (incomplete: boolean) => days?.error ?? (kind === 'date' ? dateEditProblem(value, incomplete) : undefined);
+  const days = kind === 'number' ? parseDuration(value, row.time?.hoursPerDay) : null;
+  const problem = (incomplete: boolean) => days?.error ?? (kind === 'date' ? dateEditProblem(value.slice(0, 10), incomplete) : undefined);
+  const dateTime = kind === 'date' && row.time !== undefined; // an hours plan's dates carry a time (§7.7)
   const error = problem(badDate);
   const hint = error ?? days?.note;
   // null: can't be saved, the editor stays open (its hint says why); undefined: unchanged, nothing to save.
@@ -60,9 +61,9 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
       <input
         ref={input}
         className={`cell-input${kind === 'date' ? ' cell-input-date' : ''}${error ? ' cell-invalid' : ''}`}
-        type={kind === 'date' ? 'date' : 'text'}
-        min={kind === 'date' ? PLAN_DATE_MIN : undefined}
-        max={kind === 'date' ? PLAN_DATE_MAX : undefined}
+        type={dateTime ? 'datetime-local' : kind === 'date' ? 'date' : 'text'}
+        min={kind === 'date' ? (dateTime ? `${PLAN_DATE_MIN}T00:00` : PLAN_DATE_MIN) : undefined}
+        max={kind === 'date' ? (dateTime ? `${PLAN_DATE_MAX}T23:59` : PLAN_DATE_MAX) : undefined}
         inputMode={kind === 'number' ? 'decimal' : undefined}
         aria-label={column.header('Plan')}
         aria-invalid={!!error}
@@ -127,15 +128,15 @@ function TextAreaEditor({ column, row, seed, onCommit, onCancel }: EditorProps) 
 }
 
 /** Live check of predecessor notation (§7.7): the first problem shows under the cell. */
-function predecessorProblem(text: string, task: Task, tasks: readonly Task[], summaries: readonly number[]): string | null {
+function predecessorProblem(text: string, task: Task, tasks: readonly Task[], summaries: readonly number[], hoursPerDay?: number): string | null {
   const ids = new Set(tasks.map((t) => t.id));
-  for (const token of parsePredecessors(text)) {
+  for (const token of parsePredecessors(text, hoursPerDay)) {
     if (token.error === 'unsupported') return `“${token.raw}”: SF links are not supported yet`;
     if (!token.link) return `“${token.raw}” is not valid notation — e.g. 3, 3SS, 3FF, 3+2`;
     if (token.link.predId === task.id) return 'A task cannot depend on itself';
     if (!ids.has(token.link.predId)) return `Task ${token.link.predId} does not exist`;
     if (summaries.includes(token.link.predId)) return `${token.link.predId} is a major task — link a task inside it`;
-    if (wouldCycle(tasks, token.link.predId, task.id)) return `Task ${token.link.predId} already depends on this task`;
+    if (wouldCycle(tasks, token.link.predId, task.id, hoursPerDay)) return `Task ${token.link.predId} already depends on this task`;
   }
   return null;
 }
@@ -146,7 +147,7 @@ function PredecessorsEditor({ column, row, seed, anchor, tasks, onCommit, onCanc
   const hintId = useId();
   const result = useStore((s) => s.result);
   const summaries = useMemo(() => result?.tasks.filter((r) => r.summary).map((r) => r.id) ?? [], [result]);
-  const problem = useMemo(() => predecessorProblem(value, row.task, tasks, summaries), [value, row.task, tasks, summaries]);
+  const problem = useMemo(() => predecessorProblem(value, row.task, tasks, summaries, row.time?.hoursPerDay), [value, row.task, tasks, summaries, row.time]);
   return (
     <>
       <input

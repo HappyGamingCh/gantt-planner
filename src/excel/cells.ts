@@ -1,7 +1,8 @@
 // Cell value parsing (SPEC §4.7). Pure functions over ExcelJS cell values; nothing here throws.
 import { MAX_DAYS } from '../config';
 import { fromDayNumber, isPlanDate } from '../engine/dates';
-import type { ISODate } from '../engine/types';
+import { dayEnd, finishIndexAt, startIndexAt } from '../engine/hours';
+import type { ISODate, TimeSettings } from '../engine/types';
 import type { CellValue } from './exceljs';
 
 type Plain = string | number | boolean | Date | null;
@@ -184,15 +185,25 @@ export function parseNumber(value: CellValue, percentText = false, date1904 = fa
 /** A day unit after a duration: `5d`, `5 d`, `1 day`, `5 Days`, `5 วัน`, MS Project's estimated `5 days?`. */
 const DAY_UNIT = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:d|days?|วัน)\s*\??\s*$/i;
 
+/** An hour unit after an hours plan's duration (§4.7, §5.14): `5h`, `5 hr`, `5 hrs`, `5 hours`, `5 ชม.`, `5 ชั่วโมง`. */
+const HOUR_UNIT = /^\s*(\d+(?:\.\d*)?|\.\d+)\s*(?:h|hrs?|hours?|ชม\.?|ชั่วโมง)\s*$/i;
+
 /**
  * Planned Duration: a number of working days from 0 to MAX_DAYS, also with a day unit (`unitRemoved`). A negative or
- * huge number is as bad as text: a typo can't stretch the plan over centuries.
+ * huge number is as bad as text: a typo can't stretch the plan over centuries. `hoursPerDay`: an hours plan's
+ * (§5.14), whose durations are hours (also with an hour unit) and a day unit Hours per Day hours.
  */
-export function parseDuration(value: CellValue, date1904 = false): Parsed<number> {
+export function parseDuration(value: CellValue, date1904 = false, hoursPerDay?: number): Parsed<number> {
   const v = plainValue(value);
   const unit = typeof v === 'string' ? DAY_UNIT.exec(v) : null;
-  const p: Parsed<number> = unit ? { value: Number(unit[1]), bad: false, unitRemoved: true } : parseNumber(value, false, date1904);
-  return p.value !== undefined && (p.value < 0 || p.value > MAX_DAYS) ? { bad: true } : p;
+  const hourUnit = hoursPerDay !== undefined && typeof v === 'string' ? HOUR_UNIT.exec(v) : null;
+  const p: Parsed<number> = unit
+    ? { value: Number(unit[1]) * (hoursPerDay ?? 1), bad: false, unitRemoved: true }
+    : hourUnit
+      ? { value: Number(hourUnit[1]), bad: false, unitRemoved: true }
+      : parseNumber(value, false, date1904);
+  const max = hoursPerDay === undefined ? MAX_DAYS : MAX_DAYS * hoursPerDay;
+  return p.value !== undefined && (p.value < 0 || p.value > max) ? { bad: true } : p;
 }
 
 /** An Excel number format that shows a date (d, m or y outside quotes and brackets). */
@@ -207,12 +218,29 @@ export function isPercentFormat(numFmt: string | undefined): boolean {
 
 /**
  * ISO date → the Date ExcelJS writes as that calendar day. A written date with its half (§4.8: `2026-11-03 afternoon`,
- * `2026-11-03 midday`) gets the time 12:00, which a date format hides.
+ * `2026-11-03 midday`) gets the time 12:00, which a date format hides; an hours plan's (`2026-11-03 15:00`, §5.14) its
+ * time — the end of a day that runs to midnight (24:00) as 23:59, so the date stays that day.
  */
 export function excelDate(d: string): Date {
   const date = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))));
-  if (d.length > 10) date.setUTCHours(12);
+  const time = /(\d{2}):(\d{2})$/.exec(d);
+  if (time) {
+    const minutes = Math.min(23 * 60 + 59, Number(time[1]) * 60 + Number(time[2]));
+    date.setUTCHours(Math.floor(minutes / 60), minutes % 60);
+  } else if (d.length > 10) date.setUTCHours(12);
   return date;
+}
+
+/**
+ * The time of day in a date cell or a serial number, in minutes after midnight; undefined for midnight or no date
+ * (§4.7, §5.14: a date without a time). Seconds round to the nearest minute.
+ */
+export function timeOf(value: CellValue): number | undefined {
+  const v = plainValue(value);
+  let minutes: number | undefined;
+  if (v instanceof Date && !Number.isNaN(v.getTime())) minutes = Math.round((v.getTime() - Date.UTC(v.getUTCFullYear(), v.getUTCMonth(), v.getUTCDate())) / 60000);
+  else if (typeof v === 'number' && Number.isFinite(v)) minutes = Math.round((v - Math.floor(v)) * 24 * 60);
+  return minutes === undefined || minutes === 0 || minutes >= 24 * 60 ? undefined : minutes;
 }
 
 /** Exactly 12:00 (§4.7): a date cell at noon, or a serial number ending in .5. Any other time is not a half day. */
@@ -232,4 +260,17 @@ export function isNoon(value: CellValue): boolean {
 export function keepsTime(original: CellValue, written: string, halves = false): boolean {
   if (!(original instanceof Date) || Number.isNaN(original.getTime()) || utcDate(original) !== written.slice(0, 10)) return false;
   return !halves || isNoon(original) === written.length > 10;
+}
+
+/**
+ * An hours plan's input date cell (§4.8, §5.14): kept as it is while it is on the written day and its time falls in the
+ * same hour as the written time (a start at 10:30 stays while the task starts in the 10:00 hour).
+ */
+export function keepsHour(original: CellValue, written: string, kind: 'start' | 'finish', t: TimeSettings): boolean {
+  if (!(original instanceof Date) || Number.isNaN(original.getTime()) || utcDate(original) !== written.slice(0, 10)) return false;
+  const m = /(\d{2}):(\d{2})$/.exec(written);
+  const writtenTime = m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
+  const hourOf = (minutes: number | undefined) =>
+    kind === 'start' ? startIndexAt(minutes ?? t.workStart, t) : finishIndexAt(minutes ?? dayEnd(t), t);
+  return hourOf(timeOf(original)) === hourOf(writtenTime);
 }

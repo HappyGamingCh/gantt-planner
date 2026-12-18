@@ -48,3 +48,14 @@ describe('predecessor text edits — SPEC §5.2, §8', () => {
     expect(wouldCycle(tasks, 4, 1)).toBe(false);
   });
 });
+
+describe('predecessor text edits in an hours plan — SPEC §5.14', () => {
+  // Read as a days plan, `+2d` would be written back as `+2` (2 hours) and `+3h` would be unreadable.
+  it('keeps a lag in days with its d, and reads lags in hours', () => {
+    expect(withLink('3FS+2d, 4FS+3h', { predId: 7, type: 'FS', lag: 0 }, 8)).toBe('3FS+2d, 4FS+3, 7');
+    expect(withoutLinks('3FS+2d, 4SS-1h', new Set([4]), 8)).toBe('3FS+2d');
+    expect(renumberLinks('3FS+2d, 4FF+3h', new Map([[3, 1], [4, 2]]), 8)).toBe('1FS+2d, 2FF+3');
+    expect(renumberBlockers([makeTask(1, { predecessorsText: '2FS+3h' }), makeTask(2)], 8)).toEqual([]);
+    expect(linksOf(makeTask(1, { predecessorsText: '2FS+3h' }), 8)).toEqual([{ predId: 2, type: 'FS', lag: 3 }]);
+  });
+});

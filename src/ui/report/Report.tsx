@@ -5,7 +5,9 @@ import { useMemo, useState } from 'react';
 import type { ComputeResult, Plan } from '../../engine/types';
 import { rowsOf } from '../../store/selectors';
 import { closeView, setReportOptions, useStore } from '../../store/store';
-import { formatDateLong } from '../common/format';
+import { dayEnd } from '../../engine/hours';
+import { formatDateLong, withClock } from '../common/format';
+import { hoursOf } from '../gantt/scale';
 import { Popover } from '../common/Popover';
 import { Segmented } from '../common/Segmented';
 import { useFontsReady } from '../common/useFontsReady';
@@ -37,7 +39,9 @@ function ReportView({ plan, result, fileName }: { plan: Plan; result: ComputeRes
   // §5.13: cancelled tasks count nowhere in the report; the Scope changes table lists them with the additions.
   const tasks = useMemo(() => leaves.filter((row) => row.r.status !== 'Cancelled'), [leaves]);
   const scoped = useMemo(() => scopeChanges(leaves), [leaves]);
-  const band = { title: plan.project.name, meta: `Status date ${formatDateLong(plan.project.statusDate)}${preparedBy.trim() ? ` · Prepared by ${preparedBy.trim()}` : ''}` };
+  const hours = hoursOf(plan.project.time); // an hours plan's status date has a time (§5.14)
+  const statusAt = withClock(formatDateLong(plan.project.statusDate), hours ? (plan.project.statusTime ?? dayEnd(hours)) : undefined);
+  const band = { title: plan.project.name, meta: `Status date ${statusAt}${preparedBy.trim() ? ` · Prepared by ${preparedBy.trim()}` : ''}` };
   const emptyNote = reportEmptyNote(leaves.length, options);
 
   return (

@@ -1,17 +1,22 @@
 // Tooltip card for a task on the Gantt (SPEC §7.8): name, assignees, planned and forecast/actual dates, progress, variance.
 // The card and the drag tooltip follow the pointer by themselves, so moving the pointer re-renders only the card.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { TaskResult } from '../../engine/types';
 import type { Row } from '../../store/selectors';
-import { formatDateLong, formatDays, formatVariance, plural, withHalf } from '../common/format';
+import { formatDateLong, formatDays, formatVariance, placeText, plural, unitOf } from '../common/format';
 import { StatusChip } from '../grid/cells';
 import type { Point } from './arrows';
 
-/** "2 Nov 2026 → 5 Nov 2026"; a start in the afternoon and a finish at midday say so (§7.8); a point is one date. */
-function range(a: string, b: string, pm: boolean | undefined, midday: boolean | undefined, point: boolean): string {
-  const to = withHalf(formatDateLong(b), midday, 'midday');
+/**
+ * "2 Nov 2026 → 5 Nov 2026"; a start in the afternoon and a finish at midday say so (§7.8), an hours plan's dates their
+ * times; a point is one date.
+ */
+function range(r: TaskResult, which: 'planned' | 'forecast', point: boolean): string {
+  const to = placeText(r, which, 'finish', formatDateLong);
   if (point) return to;
-  const from = withHalf(formatDateLong(a), pm, 'afternoon');
-  return a === b && !pm && !midday ? from : `${from} → ${to}`;
+  const from = placeText(r, which, 'start', formatDateLong);
+  const [a, b] = which === 'planned' ? [r.plannedStart, r.plannedFinish] : [r.forecastStart, r.forecastFinish];
+  return a === b && from === formatDateLong(a) && to === formatDateLong(b) ? from : `${from} → ${to}`;
 }
 
 const MARGIN = 8; // from the window's edges
@@ -65,16 +70,16 @@ export function GanttTooltip({ row, at }: { row: Row; at: Point }) {
       <dl className="tip-facts">
         <dt>Planned</dt>
         <dd>
-          {range(r.plannedStart, r.plannedFinish, r.plannedStartPM, r.plannedFinishMidday, milestone)} · {formatDays(r.plannedDuration)}
+          {range(r, 'planned', milestone)} · {formatDays(r.plannedDuration, unitOf(r))}
         </dd>
         <dt>{r.status === 'Completed' ? 'Actual' : 'Forecast'}</dt>
-        <dd>{range(r.forecastStart, r.forecastFinish, r.forecastStartPM, r.forecastFinishMidday, milestone)}</dd>
+        <dd>{range(r, 'forecast', milestone)}</dd>
         <dt>Progress</dt>
         <dd>
           {r.progress}% <StatusChip status={r.status} />
         </dd>
         <dt>Variance</dt>
-        <dd className={r.variance > 0 ? 'text-late' : r.variance < 0 ? 'text-early' : undefined}>{formatVariance(r.variance)}</dd>
+        <dd className={r.variance > 0 ? 'text-late' : r.variance < 0 ? 'text-early' : undefined}>{formatVariance(r.variance, unitOf(r))}</dd>
       </dl>
     </FloatingTip>
   );

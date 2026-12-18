@@ -34,7 +34,7 @@ export const DEFAULT_PREFS: Prefs = {
   printPaper: 'A4',
 };
 
-const ZOOMS: readonly Zoom[] = ['day', 'week', 'month', 'fit'];
+const ZOOMS: readonly Zoom[] = ['hour', 'day', 'week', 'month', 'fit'];
 
 function columnsOr(value: unknown, fallback: ColumnKey[]): ColumnKey[] {
   return Array.isArray(value) ? value.filter((k): k is ColumnKey => (OPTIONAL_COLUMNS as readonly unknown[]).includes(k)) : fallback;

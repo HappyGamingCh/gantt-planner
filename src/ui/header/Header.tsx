@@ -3,6 +3,8 @@
 import { Activity, CalendarDays, FileDown, FilePlus, Info, Keyboard, ListOrdered, Lock, MoreHorizontal, PencilLine, PencilRuler, Printer, SaveAll, Settings, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanDate, PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
+import { dayEnd, formatTime as clock, parseTime } from '../../engine/hours';
+import type { TimeSettings } from '../../engine/types';
 import { askRenumber, DATE_RANGE_MESSAGE, setMode, setStatusDate, updateProject } from '../../store/edit';
 import { askNewPlan, downloadTemplate, openPicked, save, saveAs } from '../../store/files';
 import { changesUnsaved } from '../../store/selectors';
@@ -56,7 +58,7 @@ export function Header() {
       </div>
       <ModeSwitch mode={project.mode} />
       <div className="header-actions">
-        <StatusDate date={project.statusDate} />
+        <StatusDate date={project.statusDate} hours={project.time?.unit === 'Hours' ? project.time : undefined} statusTime={project.statusTime} />
         <IssuesBadge />
         <button type="button" className="btn" onClick={openPicked} disabled={busy} title="Open (Ctrl+O)">
           Open
@@ -183,11 +185,48 @@ export function settleStatusDate(text: string, current: string): { value: string
 }
 
 /**
+ * An hours plan's status time (§7.4, §5.14), set like the date: on Enter or leaving the field, or at once from a
+ * picker. Without one, it shows the end of the working day.
+ */
+function StatusTime({ date, minutes }: { date: string; minutes: number }) {
+  const value = clock(Math.min(23 * 60 + 59, minutes));
+  const [draft, setDraft] = useState(value);
+  const keyAt = useRef(-Infinity);
+  useEffect(() => setDraft(value), [value]);
+  const done = (text: string) => {
+    const t = parseTime(text);
+    if (t !== undefined && text !== value) setStatusDate(date, t);
+    else setDraft(value);
+  };
+  return (
+    <input
+      type="time"
+      step={60}
+      className="status-date-input"
+      aria-label="Status time"
+      value={draft}
+      onKeyDown={(e) => {
+        keyAt.current = e.timeStamp;
+        if (e.key === 'Enter') done(e.currentTarget.value);
+        if (e.key === 'Escape') setDraft(value);
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const t = parseTime(e.target.value);
+        // No key just pressed: a pick, set at once. Typing waits for Enter or blur.
+        if (e.timeStamp - keyAt.current > 100 && t !== undefined) setStatusDate(date, t);
+      }}
+      onBlur={(e) => done(e.target.value)}
+    />
+  );
+}
+
+/**
  * §7.4 Status date input and "Today"; a hint when it isn't today. Typed text is a draft, set on Enter or on leaving
  * the field (one undo step), so the half-typed years the input reports on each key (0002, 0020, 0202) never reach the
  * plan; a date picked in the calendar is set at once. Esc puts the plan's date back.
  */
-function StatusDate({ date }: { date: string }) {
+function StatusDate({ date, hours, statusTime }: { date: string; hours?: TimeSettings; statusTime?: number }) {
   const today = todayISO();
   const [draft, setDraft] = useState(date);
   const keyAt = useRef(-Infinity); // when a key was last pressed in the field
@@ -199,29 +238,32 @@ function StatusDate({ date }: { date: string }) {
     if (refused) showToast(DATE_RANGE_MESSAGE);
   };
   return (
-    <div className="status-date" title="Progress is reported as of the end of this day">
+    <div className="status-date" title={hours ? 'Progress is reported as of this time' : 'Progress is reported as of the end of this day'}>
       <label className="status-date-label" htmlFor="status-date">
         Status date
       </label>
-      <input
-        id="status-date"
-        type="date"
-        className="status-date-input"
-        min={PLAN_DATE_MIN}
-        max={PLAN_DATE_MAX}
-        value={draft}
-        onKeyDown={(e) => {
-          keyAt.current = e.timeStamp;
-          if (e.key === 'Enter') done(e.currentTarget.value);
-          if (e.key === 'Escape') setDraft(date);
-        }}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          // No key just pressed: a pick in the calendar, set at once. Typing waits for Enter or blur.
-          if (e.timeStamp - keyAt.current > 100 && isPlanDate(e.target.value)) setStatusDate(e.target.value);
-        }}
-        onBlur={(e) => done(e.target.value)}
-      />
+      <span className="status-date-when">
+        <input
+          id="status-date"
+          type="date"
+          className="status-date-input"
+          min={PLAN_DATE_MIN}
+          max={PLAN_DATE_MAX}
+          value={draft}
+          onKeyDown={(e) => {
+            keyAt.current = e.timeStamp;
+            if (e.key === 'Enter') done(e.currentTarget.value);
+            if (e.key === 'Escape') setDraft(date);
+          }}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            // No key just pressed: a pick in the calendar, set at once. Typing waits for Enter or blur.
+            if (e.timeStamp - keyAt.current > 100 && isPlanDate(e.target.value)) setStatusDate(e.target.value);
+          }}
+          onBlur={(e) => done(e.target.value)}
+        />
+        {hours && <StatusTime date={date} minutes={statusTime ?? dayEnd(hours)} />}
+      </span>
       <button
         type="button"
         className="btn-link"

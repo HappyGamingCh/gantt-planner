@@ -14,7 +14,7 @@ import { barPaint, LABEL_DX, Links, MarkLabel, PlanMark, SummaryMark, TrackMark,
 import { DragGhost, DragTip, useBarDrag } from './drag';
 import { CORNER_RESERVE, GanttCorner } from './GanttCorner';
 import { GanttTooltip } from './GanttTooltip';
-import { daysOff, fillScale, gridColumns, showsHolidays, showsWeekends, weekendDays, type GanttScale } from './scale';
+import { daysOff, fillScale, gridColumns, showsHolidays, showsWeekends, statusX, weekendDays, type GanttScale } from './scale';
 import { Timeline } from './Timeline';
 import './Gantt.css';
 
@@ -44,6 +44,8 @@ interface Props {
   calendar: Calendar;
   rowHeight: number;
   statusDate: ISODate;
+  /** An hours plan's status time (§5.14). */
+  statusTime?: number;
   today: ISODate;
   holidays: Holiday[];
   /** The project's working weekdays (§4.2); the others are drawn as non-working days. */
@@ -57,7 +59,7 @@ interface Props {
   paneWidth: number;
 }
 
-export function Gantt({ rows, mode, scale, calendar, rowHeight, statusDate, today, holidays, workingDays, selection, info, colorBy, critical, paneWidth }: Props) {
+export function Gantt({ rows, mode, scale, calendar, rowHeight, statusDate, statusTime, today, holidays, workingDays, selection, info, colorBy, critical, paneWidth }: Props) {
   const [hoverId, setHoverId] = useState<number | null>(null);
   const [tipHidden, setTipHidden] = useState(false); // Esc hid the card until the pointer leaves the bar
   const pointer = useRef<Point>({ x: 0, y: 0 });
@@ -70,16 +72,25 @@ export function Gantt({ rows, mode, scale, calendar, rowHeight, statusDate, toda
   // Track mode already marks the status date; the today line only adds a second line when the dates differ. The line
   // runs through the middle of the day, so it must fall inside the chart (the drawn scale can run a day past it).
   const showToday = today >= drawn.start && scale.x(today) + scale.px / 2 < width && (mode === 'Plan' || today !== statusDate);
-  const sdX = scale.x(statusDate) + scale.px;
+  const sdX = statusX(scale, statusDate, statusTime);
   const hovered = hoverId === null ? undefined : rows.find((row) => row.task.id === hoverId);
   const dragIndex = drag ? rows.findIndex((row) => row.task.id === drag.row.task.id) : -1;
   const header = useMemo(
     () => (
-      <Timeline scale={drawn} width={width} holidays={visibleHolidays} workingDays={workingDays} statusDate={mode === 'Track' ? statusDate : undefined} today={showToday ? today : undefined} rightInset={CORNER_RESERVE}>
+      <Timeline
+        scale={drawn}
+        width={width}
+        holidays={visibleHolidays}
+        workingDays={workingDays}
+        statusDate={mode === 'Track' ? statusDate : undefined}
+        statusTime={statusTime}
+        today={showToday ? today : undefined}
+        rightInset={CORNER_RESERVE}
+      >
         <GanttCorner />
       </Timeline>
     ),
-    [drawn, width, visibleHolidays, workingDays, mode, statusDate, showToday, today],
+    [drawn, width, visibleHolidays, workingDays, mode, statusDate, statusTime, showToday, today],
   );
 
   // Esc hides the hover card (WCAG 1.4.13) until the pointer leaves the bar; the same press still closes the drawer.
@@ -187,7 +198,7 @@ const Lanes = memo(function Lanes({
   selection: number[];
 }) {
   const height = rows.length * rowHeight;
-  const { weeks, days } = gridColumns(drawn);
+  const { weeks, days, hours } = gridColumns(drawn);
   const vline = (i: number) => `M${i * drawn.px + 0.5},0V${height}`;
   return (
     <>
@@ -210,8 +221,9 @@ const Lanes = memo(function Lanes({
           ))}
         </g>
       )}
+      {hours.length > 0 && <path className="grid-lines grid-hours" d={hours.map((i) => `M${Math.round(i * drawn.px) + 0.5},0V${height}`).join('')} />}
       <path className="grid-lines" d={[...days.map(vline), ...rows.map((_, i) => `M0,${(i + 1) * rowHeight - 0.5}H${width}`)].join('')} />
-      <path className={drawn.detail === 'day' ? 'grid-lines grid-weeks' : 'grid-lines'} d={weeks.map(vline).join('')} />
+      <path className={drawn.detail === 'day' || drawn.detail === 'hour' ? 'grid-lines grid-weeks' : 'grid-lines'} d={weeks.map(vline).join('')} />
     </>
   );
 });

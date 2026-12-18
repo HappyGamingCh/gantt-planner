@@ -2,6 +2,7 @@
 // their task and unknown sheets are left alone. Mutates `wb`; the caller serializes it. The Tasks sheet is written
 // in writeTasks.ts.
 import { APP_VERSION, RESOURCE_PALETTE } from '../config';
+import { withTime } from '../engine/schedule';
 import type { ComputeResult, Holiday, Plan, Project, Resource } from '../engine/types';
 import { cellText, cleanName, excelDate, isBlank, isDateFormat, isFormula, isInvalidDate, parseDate } from './cells';
 import { tablesOf, type CellValue, type Row, type Workbook, type Worksheet } from './exceljs';
@@ -23,6 +24,7 @@ import {
   type ProjectField,
 } from './schema';
 import { addHolidaysSheet, addProjectSheet, addResourcesSheet, addTasksSheet } from './template';
+import { HOURS_FIELDS, writtenTimeValues, type HoursField } from './timeSettings';
 import { formatWorkingDays } from './workingDays';
 import { writeTasks } from './writeTasks';
 
@@ -35,7 +37,7 @@ export function writePlan(wb: Workbook, plan: Plan, result: ComputeResult, layou
   const resources = findSheet(wb, SHEETS.resources) ?? addResourcesSheet(wb);
   const holidays = findSheet(wb, SHEETS.holidays) ?? addHolidaysSheet(wb);
   writeProject(project, plan.project, now);
-  writeTasks(tasks, plan.tasks, result, layout);
+  writeTasks(tasks, plan.tasks, result, layout, plan.project.time);
   writeResources(resources, plan);
   writeHolidays(holidays, plan.holidays, wb.properties.date1904 === true);
   clearInvalidDates(wb);
@@ -73,19 +75,21 @@ function tablesToRanges(wb: Workbook) {
 }
 
 function writeProject(ws: Worksheet, project: Project, now: Date) {
-  const rowOf = new Map<ProjectField, number>();
+  const hours = project.time?.unit === 'Hours';
+  const rowOf = new Map<ProjectField | HoursField, number>();
   let last = 0;
   ws.eachRow((row, n) => {
     last = n;
     const key = headerKey(cellText(row.findCell(1)?.value));
-    const field = PROJECT_FIELDS.find((f) => headerKey(f) === key);
+    const field = [...PROJECT_FIELDS, ...HOURS_FIELDS].find((f) => headerKey(f) === key);
     if (field && !rowOf.has(field)) rowOf.set(field, n);
   });
   const values: Record<ProjectField, CellValue> = {
     'Project Name': project.name,
     Owner: project.owner || null,
     'Project Start': excelDate(project.projectStart),
-    'Status Date': excelDate(project.statusDate),
+    // An hours plan's status date carries its time (§4.8, §5.14).
+    'Status Date': excelDate(hours && project.statusTime !== undefined ? withTime(project.statusDate, project.statusTime) : project.statusDate),
     Mode: project.mode,
     // As read until the user sets the working days in the app (§4.8)
     'Working Days': project.workingDaysText ?? formatWorkingDays(project.workingDays),
@@ -102,8 +106,22 @@ function writeProject(ws: Worksheet, project: Project, now: Date) {
     const cell = ws.getCell(n, 2);
     const style = structuredClone(cell.style ?? {});
     if (values[field] instanceof Date && !isDateFormat(style.numFmt)) style.numFmt = field === 'Last Saved' ? DATE_TIME_FORMAT : DATE_FORMAT;
+    if (field === 'Status Date' && hours && style.numFmt === DATE_FORMAT) style.numFmt = DATE_TIME_FORMAT;
     cell.value = values[field];
     cell.style = style;
+  }
+  // §4.2, §4.8: a plan with a unit writes the hours fields (a file without Duration Unit is a days plan and gets none);
+  // text the reader couldn't use is written back until the user sets it in the app.
+  if (!project.time) return;
+  const timeValues = writtenTimeValues(project.time);
+  const kept = { 'Duration Unit': project.timeText?.unit, 'Hours per Day': project.timeText?.hoursPerDay, 'Work Starts': project.timeText?.workStart, Break: project.timeText?.break };
+  for (const field of HOURS_FIELDS) {
+    let n = rowOf.get(field);
+    if (n === undefined) {
+      n = ++last;
+      ws.getCell(n, 1).value = field;
+    }
+    ws.getCell(n, 2).value = kept[field] ?? timeValues[field];
   }
 }
 

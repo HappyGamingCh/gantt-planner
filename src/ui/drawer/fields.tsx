@@ -26,7 +26,7 @@ function useDraft(value: string, commit: (text: string) => void, { check }: Draf
     onChange: (e: ChangeEvent<Field>) => setDraft(e.target.value),
     onBlur: (e: FocusEvent<Field>) => {
       const el = e.currentTarget;
-      const halfTyped = el instanceof HTMLInputElement && el.type === 'date' && el.validity.badInput;
+      const halfTyped = el instanceof HTMLInputElement && (el.type === 'date' || el.type === 'datetime-local') && el.validity.badInput;
       const text = cancelled.current ? null : settledText(draft, halfTyped);
       const outcome = text === null ? {} : leaveField(text, value, check?.(text, el) ?? null);
       cancelled.current = false;
@@ -73,8 +73,10 @@ export function DateField({
   linked,
   required,
   half,
+  dateTime,
 }: {
   label: string;
+  /** `2026-11-02`, or an hours plan's `2026-11-02T13:00` (with `dateTime`). */
   value?: ISODate;
   onSave: (v: string) => void;
   readOnly?: boolean;
@@ -82,8 +84,10 @@ export function DateField({
   linked?: boolean;
   required?: string;
   half?: 'afternoon' | 'midday';
+  /** An hours plan (§7.9): a date and a time. */
+  dateTime?: boolean;
 }) {
-  const draft = useDraft(value ?? '', onSave, { check: (text, el) => dateProblem(text, el instanceof HTMLInputElement && el.validity.badInput, required) });
+  const draft = useDraft(value ?? '', onSave, { check: (text, el) => dateProblem(text.slice(0, 10), el instanceof HTMLInputElement && el.validity.badInput, required) });
   return (
     <label className="drawer-field" title={hint}>
       <span>
@@ -93,8 +97,10 @@ export function DateField({
       {readOnly ? (
         <span className="drawer-static">
           {linked && <Link2 size={12} aria-hidden="true" />}
-          {value ? formatDate(value) : '—'}
+          {value ? (value.length > 10 ? `${formatDate(value.slice(0, 10))} ${value.slice(11)}` : formatDate(value)) : '—'}
         </span>
+      ) : dateTime ? (
+        <input type="datetime-local" className="drawer-input" min={`${PLAN_DATE_MIN}T00:00`} max={`${PLAN_DATE_MAX}T23:59`} data-empty={draft.value === '' ? '' : undefined} {...draft} />
       ) : (
         <input type="date" className="drawer-input" min={PLAN_DATE_MIN} max={PLAN_DATE_MAX} data-empty={draft.value === '' ? '' : undefined} {...draft} />
       )}
@@ -103,22 +109,28 @@ export function DateField({
 }
 
 /** Planned Duration: days in steps of 0.5, 0–MAX_DAYS (0 = milestone); another decimal is rounded and a toast says so; a blank isn't saved. */
-export function DaysField({ label, value, onSave, readOnly, hint }: { label: string; value: number; onSave: (v: number) => void; readOnly?: boolean; hint?: string }) {
+export function DaysField({ label, value, onSave, readOnly, hint, hoursPerDay }: { label: string; value: number; onSave: (v: number) => void; readOnly?: boolean; hint?: string; hoursPerDay?: number }) {
+  // An hours plan's durations are whole hours (§5.14).
+  const unit = hoursPerDay === undefined ? 'd' : 'h';
   const save = (text: string) => {
-    const { value: days, note } = parseDuration(text); // the check already refused text, negatives and blanks
+    const { value: days, note } = parseDuration(text, hoursPerDay); // the check already refused text, negatives and blanks
     if (days === undefined) return;
     if (note) showToast(note); // first, so a message from the plan replaces it
     if (days !== value) onSave(days);
   };
-  const draft = useDraft(String(value), save, { check: durationProblem });
+  const draft = useDraft(String(value), save, { check: (text) => durationProblem(text, hoursPerDay) });
   return (
     <label className="drawer-field" title={hint}>
       <span>{label}</span>
       {readOnly ? (
-        <span className="drawer-static">{value}d</span>
+        <span className="drawer-static">
+          {value}
+          {unit}
+        </span>
       ) : (
         <span className="days-input">
-          <input className="drawer-input" inputMode="decimal" maxLength={7} {...draft} />d
+          <input className="drawer-input" inputMode={hoursPerDay === undefined ? 'decimal' : 'numeric'} maxLength={7} {...draft} />
+          {unit}
         </span>
       )}
     </label>

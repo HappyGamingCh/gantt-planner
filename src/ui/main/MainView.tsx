@@ -8,7 +8,7 @@ import { assigneeInfo, assigneeNames, rowsOf, shownRows } from '../../store/sele
 import { setGridWidth, todayISO, useStore } from '../../store/store';
 import { TaskDrawer } from '../drawer/TaskDrawer';
 import { Gantt, LABEL_ROOM, rowDates } from '../gantt/Gantt';
-import { ganttRange, makeScale, type GanttScale } from '../gantt/scale';
+import { ganttRange, hoursOf, makeScale, type GanttScale } from '../gantt/scale';
 import { Grid } from '../grid/Grid';
 import { autoGridWidth, columnsWidth, visibleColumns } from '../grid/columns';
 import { GRID_ID } from '../common/focus';
@@ -73,7 +73,7 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
 
   const { project } = plan;
   // §7.3: the grid fits its visible columns (up to 60 % of the window) until the splitter sets a width for this mode.
-  const paneWidth = gridWidth[project.mode] ?? autoGridWidth(columnsWidth(visibleColumns(columns[project.mode])), workspaceWidth);
+  const paneWidth = gridWidth[project.mode] ?? autoGridWidth(columnsWidth(visibleColumns(columns[project.mode], project.time?.unit === 'Hours')), workspaceWidth);
   const all = useMemo(() => rowsOf(plan, result), [plan, result]);
   const collapsed = useStore((s) => s.collapsed);
   const rows = useMemo(() => shownRows(all, filters, pinned, collapsed), [all, filters, pinned, collapsed]);
@@ -81,7 +81,8 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const suggestions = useMemo(() => assigneeNames(plan), [plan]);
   const calendar = useMemo(() => planCalendar({ project, holidays: plan.holidays }), [project, plan.holidays]);
   const range = useMemo(() => ganttRange(rowDates(all), project.statusDate, calendar), [all, project.statusDate, calendar]);
-  const scale = useMemo(() => makeScale(range.start, range.end, zoom, Math.max(200, ganttWidth - LABEL_ROOM)), [range, zoom, ganttWidth]);
+  const hours = hoursOf(project.time);
+  const scale = useMemo(() => makeScale(range.start, range.end, zoom, Math.max(200, ganttWidth - LABEL_ROOM), hours), [range, zoom, ganttWidth, hours]);
 
   // Another file or a new plan (session + 1) starts at the first row and column: the panes stay mounted, so they'd
   // keep the last file's scroll. The Grid is keyed by session, so its active cell and editor go too. The Gantt's
@@ -155,6 +156,7 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
           calendar={calendar}
           rowHeight={rowHeight}
           statusDate={project.statusDate}
+          statusTime={project.statusTime}
           today={todayISO()}
           holidays={plan.holidays}
           workingDays={project.workingDays}

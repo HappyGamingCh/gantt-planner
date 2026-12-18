@@ -3,7 +3,7 @@ import { MAX_DAYS } from '../../config';
 import { isPlanDate } from '../../engine/dates';
 import type { Task, TaskResult } from '../../engine/types';
 import { DATE_RANGE_MESSAGE } from '../../store/rules';
-import { formatVariance } from '../common/format';
+import { formatVariance, unitOf } from '../common/format';
 import { parseDuration } from '../common/numbers';
 import { STATUS_LABEL, STATUS_SLUG } from '../common/status';
 
@@ -29,14 +29,22 @@ export function dateProblem(text: string, incomplete: boolean, required?: string
 }
 
 /** Why a typed Planned Duration can't be saved (0 makes a milestone, so a blank isn't read as 0); a decimal is rounded. */
-export function durationProblem(text: string): string | null {
+export function durationProblem(text: string, hoursPerDay?: number): string | null {
   if (text.trim() === '') return "Duration can't be empty — 0 makes a milestone";
-  return parseDuration(text).error ?? null; // the grid's Duration editor checks it the same way
+  return parseDuration(text, hoursPerDay).error ?? null; // the grid's Duration editor checks it the same way
 }
 
-/** Lag typed in the drawer: working days in steps of half a day (§5.2) within ±MAX_DAYS; blank = 0. */
-export function parseLag(text: string): { lag: number } | { message: string } {
+/**
+ * Lag typed in the drawer: working days in steps of half a day (§5.2) within ±MAX_DAYS; blank = 0. `hoursPerDay`: an
+ * hours plan's (§5.14), whose lags are whole hours.
+ */
+export function parseLag(text: string, hoursPerDay?: number): { lag: number } | { message: string } {
   const t = text.trim().replace(',', '.');
+  if (hoursPerDay !== undefined) {
+    if (t !== '' && !/^-?\d+$/.test(t)) return { message: 'Lag must be a whole number of working hours, e.g. 2' };
+    const lag = Number(t) || 0;
+    return Math.abs(lag) > MAX_DAYS * hoursPerDay ? { message: `Lag must be between −${MAX_DAYS * hoursPerDay} and ${MAX_DAYS * hoursPerDay} working hours` } : { lag };
+  }
   if (t !== '' && !/^-?(\d+(\.\d*)?|\.\d+)$/.test(t)) return { message: 'Lag must be a number of working days, e.g. 2 or 0.5' };
   const lag = Number(t) || 0; // blank and '-0' are 0
   if (!Number.isInteger(lag * 2)) return { message: 'Lag must be in steps of half a day, e.g. 0.5 or 1.5' };
@@ -85,20 +93,20 @@ export interface HeaderChip {
  * Header chips (§7.9 "(In progress) (Late +3d)"): the work state, then how late. A finished task's variance is
  * history, not an alarm, so it gets a neutral chip.
  */
-export function drawerChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress' | 'scope'>): HeaderChip[] {
+export function drawerChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress' | 'scope' | 'plannedStartTime'>): HeaderChip[] {
   if (r.status === 'Cancelled') return [{ label: STATUS_LABEL.Cancelled, slug: 'cancelled' }]; // §5.13: nothing else counts
   const chips = workChips(r);
   if (r.scope === 'Addition') chips.push({ label: 'Addition', slug: 'addition' });
   return chips;
 }
 
-function workChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress'>): HeaderChip[] {
+function workChips(r: Pick<TaskResult, 'status' | 'variance' | 'actualStart' | 'progress' | 'plannedStartTime'>): HeaderChip[] {
   if (r.status === 'Late') {
     const started = r.actualStart !== undefined || r.progress > 0; // the engine's test for an unfinished task
-    return [started ? { label: STATUS_LABEL['In Progress'], slug: 'progress' } : { label: STATUS_LABEL['Not Started'], slug: 'idle' }, { label: `Late ${formatVariance(r.variance)}`, slug: 'late' }];
+    return [started ? { label: STATUS_LABEL['In Progress'], slug: 'progress' } : { label: STATUS_LABEL['Not Started'], slug: 'idle' }, { label: `Late ${formatVariance(r.variance, unitOf(r))}`, slug: 'late' }];
   }
   const chips: HeaderChip[] = [{ label: STATUS_LABEL[r.status], slug: STATUS_SLUG[r.status] }];
-  if (r.status === 'Completed' && r.variance !== 0) chips.push({ label: `Finished ${Math.abs(r.variance)}d ${r.variance > 0 ? 'late' : 'early'}`, slug: 'idle' });
+  if (r.status === 'Completed' && r.variance !== 0) chips.push({ label: `Finished ${Math.abs(r.variance)}${unitOf(r)} ${r.variance > 0 ? 'late' : 'early'}`, slug: 'idle' });
   return chips;
 }
 

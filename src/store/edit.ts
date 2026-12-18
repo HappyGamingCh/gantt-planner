@@ -2,6 +2,7 @@
 // a single field edit are in rules.ts; Plan ↔ Track in mode.ts.
 import { planCalendar } from '../engine/compute';
 import { isPlanDate } from '../engine/dates';
+import { hoursPerDayOf } from '../engine/hours';
 import type { ComputeResult, ISODate, Plan, Project, QuickFix, Scope, Task } from '../engine/types';
 import { cleanName } from '../excel/cells';
 import { blockEnd, hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withLevels, withTheirTasks } from './outlineOps';
@@ -112,7 +113,7 @@ export function deleteTasks(ids: readonly number[], confirmed = false): void {
   if (!plan || ids.length === 0) return;
   // A major task goes with its tasks and always asks first (§8).
   const going = new Set(withTheirTasks(plan.tasks, ids));
-  const dependents = plan.tasks.filter((t) => !going.has(t.id) && linksOf(t).some((l) => going.has(l.predId))).length;
+  const dependents = plan.tasks.filter((t) => !going.has(t.id) && linksOf(t, hoursPerDayOf(plan.project.time)).some((l) => going.has(l.predId))).length;
   const groups = ids.map((id) => result?.tasks.find((r) => r.id === id)).filter((r) => r?.summary);
   if ((dependents > 0 || groups.length > 0) && !confirmed) {
     const only = groups.length === 1 && ids.length === 1 ? groups[0]! : undefined;
@@ -126,7 +127,7 @@ export function deleteTasks(ids: readonly number[], confirmed = false): void {
       tasks: p.tasks
         .filter((t) => !going.has(t.id))
         .map((t) => {
-          const text = withoutLinks(t.predecessorsText, going);
+          const text = withoutLinks(t.predecessorsText, going, hoursPerDayOf(p.project.time));
           return text === t.predecessorsText ? t : { ...t, predecessorsText: text };
         }),
     }),
@@ -182,14 +183,15 @@ export function linkSelected(): void {
   if (chain.length < 2) return showToast('Select two or more tasks to link: major tasks have no links of their own');
   let tasks = plan.tasks;
   let skipped = 0;
+  const hours = hoursPerDayOf(plan.project.time);
   for (let i = 1; i < chain.length; i++) {
     const [pred, succ] = [chain[i - 1]!.id, chain[i]!.id];
-    if (linksOf(tasks.find((t) => t.id === succ)!).some((l) => l.predId === pred)) continue;
-    if (wouldCycle(tasks, pred, succ)) {
+    if (linksOf(tasks.find((t) => t.id === succ)!, hours).some((l) => l.predId === pred)) continue;
+    if (wouldCycle(tasks, pred, succ, hours)) {
       skipped++;
       continue;
     }
-    tasks = tasks.map((t) => (t.id === succ ? { ...t, predecessorsText: withLink(t.predecessorsText, { predId: pred, type: 'FS', lag: 0 }) } : t));
+    tasks = tasks.map((t) => (t.id === succ ? { ...t, predecessorsText: withLink(t.predecessorsText, { predId: pred, type: 'FS', lag: 0 }, hours) } : t));
   }
   if (tasks !== plan.tasks) commit((p) => ({ ...p, tasks }));
   if (skipped > 0) showToast(skipped === 1 ? 'A link was skipped: it would create a circular dependency.' : `${skipped} links were skipped: they would create circular dependencies.`);
@@ -201,7 +203,7 @@ export function unlinkSelected(): void {
   if (!plan) return;
   if (plan.project.mode !== 'Plan') return showToast('Switch to Plan mode to unlink tasks.');
   const chosen = new Set(picked());
-  const unlinked = (t: Task) => (chosen.has(t.id) ? withoutLinks(t.predecessorsText, chosen) : t.predecessorsText);
+  const unlinked = (t: Task) => (chosen.has(t.id) ? withoutLinks(t.predecessorsText, chosen, hoursPerDayOf(plan.project.time)) : t.predecessorsText);
   if (plan.tasks.every((t) => unlinked(t) === t.predecessorsText)) return showToast('No links between the selected tasks');
   commit((p) => ({
     ...p,
@@ -223,7 +225,7 @@ export function askRenumber(): void {
  * number. Says which tasks to fix first, and returns true, when one can't.
  */
 function renumberRefused(plan: Plan): boolean {
-  const blocked = renumberBlockers(plan.tasks);
+  const blocked = renumberBlockers(plan.tasks, hoursPerDayOf(plan.project.time));
   if (blocked.length === 0) return false;
   const list = blocked.length > 5 ? `${blocked.slice(0, 5).join(', ')}…` : blocked.join(', ');
   set({ dialog: null });
@@ -251,7 +253,7 @@ export function renumber(): void {
     return known.has(c.taskId) ? { ...c, taskId: to(c.taskId) } : { ...c, taskId: undefined };
   });
   commit(
-    (p) => ({ ...p, tasks: p.tasks.map((t) => ({ ...t, id: to(t.id), predecessorsText: renumberLinks(t.predecessorsText, ids) })) }),
+    (p) => ({ ...p, tasks: p.tasks.map((t) => ({ ...t, id: to(t.id), predecessorsText: renumberLinks(t.predecessorsText, ids, hoursPerDayOf(p.project.time)) })) }),
     {
       dialog: null,
       maxIdEver: plan.tasks.length,
@@ -287,9 +289,19 @@ export function updateProject(fields: Partial<Pick<Project, 'name' | 'owner' | '
   });
 }
 
-/** §8 Status date: recompute everything; nothing is written to tasks. A date outside 1950–2199 is ignored. */
-export function setStatusDate(statusDate: ISODate): void {
-  if (isPlanDate(statusDate)) commit((p) => (p.project.statusDate === statusDate ? p : { ...p, project: { ...p.project, statusDate } }));
+/**
+ * §8 Status date: recompute everything; nothing is written to tasks. A date outside 1950–2199 is ignored. `time`: an
+ * hours plan's status time, minutes after midnight (§5.14); the date alone keeps the time it had.
+ */
+export function setStatusDate(statusDate: ISODate, time?: number): void {
+  if (!isPlanDate(statusDate)) return;
+  commit((p) => {
+    const statusTime = time ?? p.project.statusTime;
+    if (p.project.statusDate === statusDate && p.project.statusTime === statusTime) return p;
+    const project = { ...p.project, statusDate };
+    if (statusTime !== undefined && p.project.time?.unit === 'Hours') project.statusTime = statusTime;
+    return { ...p, project };
+  });
 }
 
 /** Quick fixes of the Issues panel (§5.11). */
@@ -298,7 +310,7 @@ export function applyFix(fix: QuickFix): void {
     ...p,
     tasks: p.tasks.map((t) => {
       if (t.id !== fix.taskId) return t;
-      if (fix.kind === 'removeLink') return { ...t, predecessorsText: withoutLinks(t.predecessorsText, new Set([fix.predId])) };
+      if (fix.kind === 'removeLink') return { ...t, predecessorsText: withoutLinks(t.predecessorsText, new Set([fix.predId]), hoursPerDayOf(p.project.time)) };
       if (fix.kind === 'setActualStart') return { ...t, actualStart: fix.value };
       // The fix may also carry the start the engine already uses (100% with neither date), so no number changes.
       // A start outside 1950–2199 is blank to the engine (§5.5), which offered this one in its place.

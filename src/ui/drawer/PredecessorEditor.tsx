@@ -2,15 +2,20 @@
 // would create a cycle are disabled. Tokens the app can't read stay until removed.
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { hoursPerDayOf } from '../../engine/hours';
 import { parsePredecessors, type ParsedToken } from '../../engine/links';
-import type { LinkType, Task } from '../../engine/types';
+import type { Link, LinkType, Task } from '../../engine/types';
 import { editTask } from '../../store/edit';
 import { textOf, wouldCycle } from '../../store/predecessors';
 import { showToast, useStore } from '../../store/store';
 import { parseLag, pickerMatches, pickerStart, pickerStep } from './logic';
 
 export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks: readonly Task[]; editable: boolean }) {
-  const tokens = parsePredecessors(task.predecessorsText);
+  // An hours plan's lags are hours (a lag typed in days shows as its hours, §5.14).
+  const hoursPerDay = useStore((s) => hoursPerDayOf(s.plan?.project.time));
+  const unit = hoursPerDay === undefined ? 'd' : 'h';
+  const lagOf = (l: Link) => (l.unit === 'd' && hoursPerDay !== undefined ? l.lag * hoursPerDay : l.lag);
+  const tokens = parsePredecessors(task.predecessorsText, hoursPerDay);
   const names = new Map(tasks.map((t) => [t.id, t.name]));
   const save = (next: ParsedToken[]) => editTask(task.id, 'predecessorsText', textOf(next));
   const replace = (i: number, token: ParsedToken) => save(tokens.map((t, j) => (j === i ? token : t)));
@@ -38,14 +43,14 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
                     <option value="SS">SS</option>
                     <option value="FF">FF</option>
                   </select>
-                  <LagInput lag={token.link.lag} onChange={(lag) => replace(i, { ...token, link: { ...token.link!, lag } })} />
+                  <LagInput lag={lagOf(token.link)} unit={unit} hoursPerDay={hoursPerDay} onChange={(lag) => replace(i, { ...token, link: { predId: token.link!.predId, type: token.link!.type, lag } })} />
                   <button type="button" className="icon-button" aria-label={`Remove link to ${token.link.predId}`} onClick={() => save(tokens.filter((_, j) => j !== i))}>
                     <X size={14} aria-hidden="true" />
                   </button>
                 </>
               ) : (
                 <span className="pred-type">
-                  {token.link.type} {token.link.lag === 0 ? '' : token.link.lag > 0 ? `+${token.link.lag}d` : `−${-token.link.lag}d`}
+                  {token.link.type} {lagOf(token.link) === 0 ? '' : lagOf(token.link) > 0 ? `+${lagOf(token.link)}${unit}` : `−${-lagOf(token.link)}${unit}`}
                 </span>
               )}
             </li>
@@ -61,7 +66,9 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
           ),
         )}
       </ul>
-      {editable && tokens.some((t) => t.link) && <p className="drawer-empty pred-help">FS = start after it finishes · SS = start when it starts · FF = finish when it finishes · lag in working days (− = overlap)</p>}
+      {editable && tokens.some((t) => t.link) && (
+        <p className="drawer-empty pred-help">FS = start after it finishes · SS = start when it starts · FF = finish when it finishes · lag in working {hoursPerDay === undefined ? 'days' : 'hours'} (− = overlap)</p>
+      )}
       {editable && <Picker task={task} tasks={tasks} taken={new Set(tokens.flatMap((t) => (t.link ? [t.link.predId] : [])))} onPick={(predId) => save([...tokens, { raw: '', link: { predId, type: 'FS', lag: 0 } }])} />}
     </div>
   );
@@ -71,11 +78,11 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
  * Lag in working days (±MAX_DAYS); negative = lead. Saved on Enter or when leaving the field, Esc puts it back.
  * Outside an edit it shows the plan's lag, so undo, another task or a removed link never leave a stale number.
  */
-function LagInput({ lag, onChange }: { lag: number; onChange: (lag: number) => void }) {
+function LagInput({ lag, unit, hoursPerDay, onChange }: { lag: number; unit: 'd' | 'h'; hoursPerDay?: number; onChange: (lag: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null); // null: not editing
   const cancelled = useRef(false);
   const save = () => {
-    const parsed = draft === null || cancelled.current ? null : parseLag(draft);
+    const parsed = draft === null || cancelled.current ? null : parseLag(draft, hoursPerDay);
     cancelled.current = false;
     setDraft(null);
     if (parsed && 'message' in parsed) showToast(parsed.message);
@@ -85,8 +92,8 @@ function LagInput({ lag, onChange }: { lag: number; onChange: (lag: number) => v
     <span className="days-input">
       <input
         className="lag-input"
-        aria-label="Lag in working days"
-        title="Lag in working days (negative = lead)"
+        aria-label={`Lag in working ${unit === 'd' ? 'days' : 'hours'}`}
+        title={`Lag in working ${unit === 'd' ? 'days' : 'hours'} (negative = lead)`}
         inputMode="decimal"
         maxLength={7}
         value={draft ?? String(lag)}
@@ -100,7 +107,7 @@ function LagInput({ lag, onChange }: { lag: number; onChange: (lag: number) => v
           }
         }}
       />
-      d
+      {unit}
     </span>
   );
 }
@@ -130,10 +137,11 @@ function Picker({ task, tasks, taken, onPick }: { task: Task; tasks: readonly Ta
   }, [open]);
 
   const result = useStore((s) => s.result);
+  const hoursPerDay = useStore((s) => hoursPerDayOf(s.plan?.project.time));
   const summaries = useMemo(() => result?.tasks.filter((r) => r.summary).map((r) => r.id) ?? [], [result]);
   const matches = open ? pickerMatches(tasks, task.id, query) : [];
   const why = matches.map((t) =>
-    summaries.includes(t.id) ? 'A major task: link a task inside it' : taken.has(t.id) ? 'Already a predecessor' : wouldCycle(tasks, t.id, task.id) ? 'Would create a circular dependency' : undefined,
+    summaries.includes(t.id) ? 'A major task: link a task inside it' : taken.has(t.id) ? 'Already a predecessor' : wouldCycle(tasks, t.id, task.id, hoursPerDay) ? 'Would create a circular dependency' : undefined,
   );
   const enabled = why.map((w) => w === undefined);
   const at = active ?? pickerStart(matches.map((t) => t.id), enabled, query);

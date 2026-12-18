@@ -5,7 +5,10 @@ export type LinkType = 'FS' | 'SS' | 'FF';
 export interface Link {
   predId: number;
   type: LinkType;
+  /** In the plan's unit (working days, or an hours plan's hours), or in working days when `unit` is 'd'. */
   lag: number;
+  /** An hours plan's lag typed in days (`3FS+1d`, §5.14): kept as typed, one day being Hours per Day hours. */
+  unit?: 'd';
 }
 
 export interface Task {
@@ -32,6 +35,14 @@ export interface Task {
   level?: number;
   /** Against the agreed plan (§5.13): work added later, or planned work that won't be done; undefined = original plan. */
   scope?: Scope;
+  /**
+   * Hours plan (§5.14): the times of day of Planned Start / Finish and Actual Start / Finish, in minutes after midnight,
+   * as the file or the app has them; undefined = the day's first hour (a start) or the end of its last (a finish).
+   */
+  plannedStartTime?: number;
+  plannedFinishTime?: number;
+  actualStartTime?: number;
+  actualFinishTime?: number;
   /** The Excel row it was read from; opaque outside the Excel layer, whose writer keeps the row's formatting. */
   source?: unknown;
 }
@@ -46,6 +57,24 @@ export interface Project {
   workingDays?: number[];
   /** The Working Days cell's text as read: Save writes it back until the user sets the working days in the app (§4.8). */
   workingDaysText?: string;
+  /** Duration Unit and working hours (§4.2, §5.14); undefined = a days plan. */
+  time?: TimeSettings;
+  /** Hours plan: the status date's time, minutes after midnight; undefined = the end of its working day (§5.14). */
+  statusTime?: number;
+  /** The hours fields' texts as read, written back until set in the app (§4.8); only fields the reader couldn't use. */
+  timeText?: Partial<Record<'unit' | 'hoursPerDay' | 'workStart' | 'break', string>>;
+}
+
+/** A plan's unit and working hours (§4.2, §5.14). A days plan carries the defaults, unused. */
+export interface TimeSettings {
+  unit: 'Days' | 'Hours';
+  /** Working hours a day (hours plan). */
+  hoursPerDay: number;
+  /** When the working day starts, in minutes after midnight. */
+  workStart: number;
+  /** A pause inside the working day, in minutes after midnight; it starts on one of the working hours. */
+  breakStart?: number;
+  breakEnd?: number;
 }
 
 export interface Resource {
@@ -93,6 +122,20 @@ export interface TaskResult {
   forecastFinish: ISODate;
   forecastStartPM?: boolean;
   forecastFinishMidday?: boolean;
+  /**
+   * Hours plan (§5.14): the times of the planned and forecast start (when its first hour begins) and finish (when its
+   * last hour ends; a start milestone: when it sits), minutes after midnight. Absent in a days plan.
+   */
+  plannedStartTime?: number;
+  plannedFinishTime?: number;
+  forecastStartTime?: number;
+  forecastFinishTime?: number;
+  /**
+   * Hours plan: the times of the written Actual Start and Actual Finish as calculated — the typed time, else the
+   * start or the end of the working day; a milestone's both are its moment (a start milestone's, the day's start).
+   */
+  actualStartTime?: number;
+  actualFinishTime?: number;
   variance: number;
   status: Status;
   /** §5.13: the task's own; a major task's when every leaf task has it. */
@@ -146,6 +189,7 @@ export type IssueCode =
   | 'W_HOLIDAYS_NO_HEADER'
   | 'W_BAD_WORKING_DAYS'
   | 'W_BAD_SCOPE'
+  | 'W_BAD_HOURS'
   | 'W_RESOURCES_NO_HEADER'
   | 'W_DATE_TOO_LARGE'
   | 'E_SUMMARY_LINK'
@@ -177,8 +221,12 @@ export interface ProjectSummary {
   plannedStart: ISODate;
   plannedFinish: ISODate;
   forecastFinish: ISODate;
-  finishVariance: number; // working days, + = late
-  durationDays: number;
+  /** An hours plan's times of the three dates above (§5.14). */
+  plannedStartTime?: number;
+  plannedFinishTime?: number;
+  forecastFinishTime?: number;
+  finishVariance: number; // working days (an hours plan: hours), + = late
+  durationDays: number; // working days (an hours plan: hours), as elapsedDays
   elapsedDays: number; // working days
   actualPct: number;
   plannedPct: number;
@@ -235,9 +283,12 @@ export interface TaskCalc {
   forecastStart: ISODate;
   forecastFinish: ISODate;
   status: Status;
-  /** Halves (§5.1): planned and forecast start, and finish as the half it ends in (a start milestone: its day's end). */
+  /** Slots (§5.1, §5.14): planned and forecast start, and finish as the slot it ends in (a start milestone: its day's end). */
   ps: number;
   pf: number;
   fs: number;
   ff: number;
+  /** The actual start and finish used for calculation, as slots (§5.5): set with calcStart / calcFinish. */
+  as?: number;
+  af?: number;
 }

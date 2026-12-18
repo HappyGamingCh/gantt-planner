@@ -8,7 +8,8 @@ import { linksOf } from '../../store/predecessors';
 import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore, type ScopeChoice } from '../../store/store';
 import { AssigneeInput } from '../common/AssigneeInput';
 import { restoreFocus } from '../common/focus';
-import { formatDate, formatVariance, withHalf } from '../common/format';
+import { dayEnd, formatTime as clock, hoursPerDayOf } from '../../engine/hours';
+import { formatVariance, placeText, unitOf } from '../common/format';
 import { Segmented, type SegmentedOption } from '../common/Segmented';
 import { DateField, DaysField, ProgressField, TextField } from './fields';
 import { drawerChips, neighbours } from './logic';
@@ -47,7 +48,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   const reason = (field: EditField) => readOnlyReason(field, task, r, mode) ?? undefined;
   const locked = (field: EditField) => reason(field) !== undefined;
   const edit = (field: EditField) => (value: string | number | string[]) => editTask(task.id, field, value);
-  const successors = plan.tasks.flatMap((t) => linksOf(t).flatMap((l) => (l.predId === task.id ? [{ task: t, type: l.type }] : [])));
+  const successors = plan.tasks.flatMap((t) => linksOf(t, hoursPerDayOf(plan.project.time)).flatMap((l) => (l.predId === task.id ? [{ task: t, type: l.type }] : [])));
   const { prev, next } = neighbours(plan.tasks, order, task.id);
   const go = (to: number) => {
     revealTask(to);
@@ -65,30 +66,36 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
       <PredecessorEditor key={task.id} task={task} tasks={plan.tasks} editable={!locked('predecessorsText')} />
     </Section>
   );
+  // An hours plan's dates carry their times (§7.9): `2026-11-02T13:00` for the date-time fields.
+  const hours = plan.project.time?.unit === 'Hours' ? plan.project.time : undefined;
+  const at = (d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
+    !d || !hours ? d : `${d}T${clock(Math.min(23 * 60 + 59, minutes ?? (kind === 'start' ? hours.workStart : dayEnd(hours))))}`;
   const planned = (
     <Section key="planned" title="Planned" locked={locked('plannedDuration')}>
-      <div className="drawer-row drawer-row-plan">
+      <div className={hours ? 'drawer-row drawer-row-plan drawer-row-hours' : 'drawer-row drawer-row-plan'}>
         <DateField
           key={`start-${task.id}`}
           label="Start"
-          value={r.plannedStart}
+          value={at(r.plannedStart, r.plannedStartTime, 'start')}
           onSave={edit('plannedStart')}
           readOnly={locked('plannedStart')}
           hint={reason('plannedStart')}
           linked={r.links.length > 0}
           half={r.plannedStartPM ? 'afternoon' : undefined}
+          dateTime={hours !== undefined}
         />
-        <DaysField key={`duration-${task.id}`} label="Duration" value={r.plannedDuration} onSave={edit('plannedDuration')} readOnly={locked('plannedDuration')} hint={reason('plannedDuration')} />
+        <DaysField key={`duration-${task.id}`} label="Duration" value={r.plannedDuration} onSave={edit('plannedDuration')} readOnly={locked('plannedDuration')} hint={reason('plannedDuration')} hoursPerDay={hours?.hoursPerDay} />
         <DateField
           key={`finish-${task.id}`}
           label="Finish"
-          value={r.plannedFinish}
+          value={at(r.plannedFinish, r.plannedFinishTime, 'finish')}
           onSave={edit('plannedFinish')}
           readOnly={locked('plannedFinish')}
           hint={reason('plannedFinish')}
           linked={finishSetByLink(r)}
           required="Finish can't be blank — change the duration instead"
           half={r.plannedFinishMidday ? 'midday' : undefined}
+          dateTime={hours !== undefined}
         />
       </div>
     </Section>
@@ -100,9 +107,9 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   );
   const actual = (
     <Section key="actual" title="Actual" locked={locked('actualStart')}>
-      <div className="drawer-row">
-        <DateField key={`start-${task.id}`} label="Start" value={r.actualStart} onSave={edit('actualStart')} readOnly={locked('actualStart')} hint={reason('actualStart')} />
-        <DateField key={`finish-${task.id}`} label="Finish" value={task.actualFinish} onSave={edit('actualFinish')} readOnly={locked('actualFinish')} hint={reason('actualFinish')} />
+      <div className={hours ? 'drawer-row drawer-row-stack' : 'drawer-row'}>
+        <DateField key={`start-${task.id}`} label="Start" value={at(r.actualStart, r.actualStartTime, 'start')} onSave={edit('actualStart')} readOnly={locked('actualStart')} hint={reason('actualStart')} dateTime={hours !== undefined} />
+        <DateField key={`finish-${task.id}`} label="Finish" value={at(task.actualFinish, r.actualFinishTime, 'finish')} onSave={edit('actualFinish')} readOnly={locked('actualFinish')} hint={reason('actualFinish')} dateTime={hours !== undefined} />
       </div>
     </Section>
   );
@@ -112,11 +119,11 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
         <p className="drawer-empty">Cancelled: no forecast.</p>
       ) : (
         <p className="drawer-value">
-          {withHalf(formatDate(r.forecastStart), r.forecastStartPM, 'afternoon')} → {withHalf(formatDate(r.forecastFinish), r.forecastFinishMidday, 'midday')}
+          {placeText(r, 'forecast', 'start')} → {placeText(r, 'forecast', 'finish')}
           {r.variance !== 0 && (
             <>
               {' · '}
-              <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance)}</span>
+              <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance, unitOf(r))}</span>
             </>
           )}
         </p>

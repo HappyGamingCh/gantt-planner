@@ -6,7 +6,7 @@ import type { Change, ISODate, Issue, Plan } from '../engine/types';
 import { isInvalidDate } from './cells';
 import { mergesOf, tablesOf, type Workbook, type Worksheet } from './exceljs';
 import { quotedList } from './readMessages';
-import { readHolidays, readProject, readResources } from './readSheets';
+import { readHolidays, readPlanTime, readProject, readResources } from './readSheets';
 import { readTasks, type TasksLayout } from './readTasks';
 import { SHEETS, findSheet } from './schema';
 
@@ -34,7 +34,9 @@ export function readPlan(wb: Workbook, today: ISODate, filteredSheets: readonly 
     const sheets = wb.worksheets.map((ws) => `"${ws.name}"`);
     issues.push(makeIssue('W_NO_TASKS_SHEET', { sheets: sheets.length > 0 ? sheets.join(', ') : 'no sheets' }));
   }
-  const { tasks, layout } = readTasks(tasksSheet, date1904, issues, changes);
+  // An hours plan's tasks carry times and durations in hours (§5.14): its unit comes first.
+  const { time } = readPlanTime(findSheet(wb, SHEETS.project));
+  const { tasks, layout } = readTasks(tasksSheet, date1904, issues, changes, time?.unit === 'Hours' ? time : undefined);
   const project = readProject(findSheet(wb, SHEETS.project), tasks, today, date1904, changes, issues);
   const resources = readResources(findSheet(wb, SHEETS.resources), issues);
   const holidays = readHolidays(findSheet(wb, SHEETS.holidays), date1904, issues);

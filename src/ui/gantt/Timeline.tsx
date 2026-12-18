@@ -5,8 +5,9 @@ import type { ReactNode } from 'react';
 import { TIMELINE_HEIGHT } from '../../config';
 import { toDayNumber } from '../../engine/dates';
 import type { Holiday, ISODate } from '../../engine/types';
-import { formatDayMonth } from '../common/format';
-import { bottomSegments, gridColumns, layoutChips, monthLabelOffset, monthSegments, showsHolidays, weekendDays, type ChipBox, type GanttScale } from './scale';
+import { dayEnd } from '../../engine/hours';
+import { formatDayMonth, withClock } from '../common/format';
+import { bottomSegments, daySegments, gridColumns, hourSegments, layoutChips, monthLabelOffset, monthSegments, showsHolidays, statusX, weekendDays, type ChipBox, type GanttScale } from './scale';
 
 const TIER = TIMELINE_HEIGHT / 2;
 /** Height of a holiday's mark at the foot of the bottom tier when a cell holds a week label, not a day number. */
@@ -18,6 +19,7 @@ export function Timeline({
   holidays,
   workingDays,
   statusDate,
+  statusTime,
   today,
   rightInset = 0,
   children,
@@ -29,21 +31,30 @@ export function Timeline({
   /** The project's working weekdays (§4.2): only a worked Saturday or Sunday gets the weekend mark. */
   workingDays?: readonly number[];
   statusDate?: ISODate;
+  /** An hours plan's status time (§5.14); its line is drawn at it. */
+  statusTime?: number;
   today?: ISODate;
   /** Px at the right end the chips keep clear of (the Gantt corner over it). */
   rightInset?: number;
   children?: ReactNode;
 }) {
   const { px, detail } = scale;
-  const months = monthSegments(scale.start, scale.days);
-  const bottom = bottomSegments(scale.start, scale.days, detail);
+  // The Hour zoom (§7.8): days on top, their working hours below; every other zoom: months, then days, weeks or ticks.
+  const byHour = detail === 'hour' && scale.time !== undefined;
+  const cells = detail === 'day' || byHour; // the bottom tier's cells are days, or hours inside them
+  const months = byHour ? daySegments(scale.start, scale.days) : monthSegments(scale.start, scale.days);
+  const bottom = byHour ? hourSegments(scale.days, scale.time!) : bottomSegments(scale.start, scale.days, detail === 'hour' ? 'day' : detail);
   const mondays = new Set(gridColumns(scale).weeks);
   const shaded = showsHolidays(scale) ? holidays : [];
   const daysOff = new Set(shaded.map((h) => toDayNumber(h.date) - toDayNumber(scale.start)));
-  // §7.8 Weekends: with day numbers, Saturday and Sunday cells are marked (a holiday's grey wins).
-  const weekend = new Set(detail === 'day' ? weekendDays(scale, workingDays) : []);
-  // The same x as the chart's lines: the status date at the end of its day, today in the middle of its day.
-  const status = statusDate ? { x: scale.x(statusDate) + px, text: `Status · ${formatDayMonth(statusDate)}` } : undefined;
+  // §7.8 Weekends: with day numbers or hours, Saturday and Sunday cells are marked (a holiday's grey wins).
+  const weekend = new Set(cells ? weekendDays(scale, workingDays) : []);
+  // The same x as the chart's lines: the status date at the end of its day (an hours plan: at its time), today in the
+  // middle of its day.
+  const hours = scale.time;
+  const status = statusDate
+    ? { x: statusX(scale, statusDate, statusTime), text: `Status · ${hours ? withClock(formatDayMonth(statusDate), statusTime ?? dayEnd(hours)) : formatDayMonth(statusDate)}` }
+    : undefined;
   const now = today ? { x: scale.x(today) + px / 2, text: 'Today' } : undefined;
   let chips = layoutChips(width, status, now, rightInset);
   // A Today chip moved off its line (beside the Status chip, or clear of the corner) names its date, so it is never
@@ -78,7 +89,7 @@ export function Timeline({
         {/* Day detail: the whole cell under its day number. Otherwise a strip at the foot of the tier, so no week
             label runs across a grey box; the whole cell still shows the tooltip. */}
         {shaded.map((h) =>
-          detail === 'day' ? (
+          cells ? (
             <rect key={h.date} className="tl-holiday" x={scale.x(h.date)} y={TIER} width={px} height={TIER}>
               <title>{h.description || 'Holiday'}</title>
             </rect>
@@ -95,15 +106,31 @@ export function Timeline({
         ))}
         <line className="tl-line" x1={0} x2={width} y1={TIER + 0.5} y2={TIER + 0.5} />
         {bottom.map((b) => (
-          <line key={b.day} className={detail === 'day' && mondays.has(b.day) ? 'tl-tick tl-week' : 'tl-tick'} x1={b.day * px + 0.5} x2={b.day * px + 0.5} y1={TIER} y2={TIMELINE_HEIGHT} />
+          <line
+            key={b.day}
+            className={(detail === 'day' && mondays.has(b.day)) || (byHour && Number.isInteger(b.day)) ? 'tl-tick tl-week' : 'tl-tick'}
+            x1={b.day * px + 0.5}
+            x2={b.day * px + 0.5}
+            y1={TIER}
+            y2={TIMELINE_HEIGHT}
+          />
         ))}
         {now && <line className="today-line" x1={now.x} x2={now.x} y1={TIER - 3} y2={TIMELINE_HEIGHT} />}
         {status && <line className="sd-line" x1={status.x} x2={status.x} y1={TIER - 3} y2={TIMELINE_HEIGHT} />}
-        {bottom.map((b) => (
-          <text key={b.day} className={detail === 'day' && daysOff.has(b.day) ? 'tl-day tl-day-off' : weekend.has(b.day) ? 'tl-day tl-day-weekend' : 'tl-day'} x={detail === 'day' ? (b.day + 0.5) * px : b.day * px + 4} y={TIER + TIER / 2} textAnchor={detail === 'day' ? 'middle' : 'start'}>
-            {detail === 'day' || b.days * px >= 18 ? b.label : ''}
-          </text>
-        ))}
+        {bottom.map((b) => {
+          const day = Math.floor(b.day); // an hour's day
+          return (
+            <text
+              key={b.day}
+              className={cells && daysOff.has(day) ? 'tl-day tl-day-off' : weekend.has(day) ? 'tl-day tl-day-weekend' : 'tl-day'}
+              x={cells ? (b.day + b.days / 2) * px : b.day * px + 4}
+              y={TIER + TIER / 2}
+              textAnchor={cells ? 'middle' : 'start'}
+            >
+              {cells || b.days * px >= 18 ? b.label : ''}
+            </text>
+          );
+        })}
         {chips.today && <Chip chip={chips.today} className="tl-today" />}
         {chips.status && <Chip chip={chips.status} className="tl-status" />}
       </svg>

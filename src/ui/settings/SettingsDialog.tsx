@@ -9,7 +9,7 @@ import { applySettings, firstNameProblem, resourceDrafts, sortedHolidays, type S
 import { closeDialog, showToast, useStore } from '../../store/store';
 import { Dialog } from '../common/Dialog';
 import { CalendarTab } from './CalendarTab';
-import { GeneralTab, type GeneralDraft } from './GeneralTab';
+import { draftTime, GeneralTab, generalTimeDraft, type GeneralDraft } from './GeneralTab';
 import { ResourcesTab } from './ResourcesTab';
 import './Settings.css';
 
@@ -28,7 +28,7 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
   const result = useStore((s) => s.result);
   const workbook = useStore((s) => s.file?.workbook);
   const [tab, setTab] = useState<SettingsTab>(openedOn);
-  const [general, setGeneral] = useState<GeneralDraft>({ name: project.name, owner: project.owner, projectStart: project.projectStart, moveRoots: true });
+  const [general, setGeneral] = useState<GeneralDraft>({ name: project.name, owner: project.owner, projectStart: project.projectStart, moveRoots: true, ...generalTimeDraft(project.time) });
   const [workingDays, setWorkingDays] = useState<number[]>(() => [...(project.workingDays ?? ALL_WEEKDAYS)]);
   const [holidays, setHolidays] = useState(() => sortedHolidays(plan.holidays));
   const [initialResources] = useState(() => resourceDrafts(plan));
@@ -57,6 +57,12 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
       } else if (startInput.current?.reportValidity() !== false) showToast(DATE_RANGE_MESSAGE);
       return;
     }
+    const { time, problem } = draftTime(general, project.time);
+    if (problem) {
+      setTab('general');
+      showToast(problem);
+      return;
+    }
     const bad = firstNameProblem(resources);
     if (bad >= 0) {
       setTab('resources');
@@ -64,7 +70,7 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
       setFocus({ id: resources[bad]!.id, n: (focus?.n ?? 0) + 1 });
       return;
     }
-    applySettings({ ...general, workingDays, holidays, initialResources, resources });
+    applySettings({ ...general, workingDays, holidays, initialResources, resources, time });
   };
 
   const onTabKey = (e: KeyboardEvent) => {

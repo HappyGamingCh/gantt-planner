@@ -1,17 +1,18 @@
 // Drag on the Gantt (SPEC §7.8, Plan mode only): move a root task's bar to change Planned Start, drag the right
 // edge of a bar to change Planned Duration. Dates snap to working half days while the timeline shows single days,
-// else to working days; a ghost bar and a date tooltip follow the pointer, the chart scrolls by itself near the
-// pane's edges; releasing makes one edit (one undo step), Esc cancels.
+// else to working days; an hours plan's to working hours at the Hour zoom, else to whole days. A ghost bar and a date
+// tooltip follow the pointer, the chart scrolls by itself near the pane's edges; releasing makes one edit (one undo
+// step), Esc cancels.
 import { useCallback, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { dayOf, finishHalf, halfOf, isAfternoon, type Calendar } from '../../engine/calendar';
-import { finishFrom, finishesMidday } from '../../engine/schedule';
+import { finishFrom, finishesMidday, finishSlotOf, slotEndTime, slotStartTime, startSlotOf } from '../../engine/schedule';
 import type { ISODate, TaskResult } from '../../engine/types';
 import { editTask, finishSetByLink } from '../../store/edit';
 import type { Row } from '../../store/selectors';
-import { formatDateLong, formatDays, withHalf } from '../common/format';
+import { formatDateLong, formatDays, withClock, withHalf } from '../common/format';
 import type { Point } from './arrows';
 import { FloatingTip } from './GanttTooltip';
-import type { GanttScale } from './scale';
+import { timeX, type GanttScale } from './scale';
 
 export type DragKind = 'move' | 'resize';
 
@@ -51,13 +52,18 @@ export function dragDays(x: number, x0: number, scrollLeft: number, left0: numbe
   return Math.round(dx / px / step) * step || 0; // never -0
 }
 
-/** Planned dates after a drag, with their half days: set only when the start is an afternoon or the finish a midday. */
+/**
+ * Planned dates after a drag, with their half days: set only when the start is an afternoon or the finish a midday;
+ * an hours plan's with their times.
+ */
 export interface DragDates {
   start: ISODate;
   duration: number;
   finish: ISODate;
   startPM?: true;
   finishMidday?: true;
+  startTime?: number;
+  finishTime?: number;
 }
 
 /**
@@ -65,6 +71,7 @@ export interface DragDates {
  * one step: a day when the drag and the bar are whole days, else half a day.
  */
 export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Calendar): DragDates {
+  if (cal.time.unit === 'Hours') return dragHours(r, kind, days, cal);
   const shift = Math.round(days * 2);
   const from = halfOf(r.plannedStart, r.plannedStartPM);
   let s = from;
@@ -83,6 +90,18 @@ export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Cale
     ...(isAfternoon(s) ? { startPM: true as const } : {}),
     ...(finishesMidday(f, duration === 0) ? { finishMidday: true as const } : {}),
   };
+}
+
+/** dragDates in an hours plan (§5.14): `days` of H hours each, snapped to working hours; a resized bar keeps an hour. */
+function dragHours(r: TaskResult, kind: DragKind, days: number, cal: Calendar): DragDates {
+  const shift = Math.round(days * cal.perDay);
+  const from = startSlotOf(cal, r.plannedStart, undefined, r.plannedStartTime);
+  let s = from;
+  let duration = r.plannedDuration;
+  if (kind === 'move') s = cal.snapSlot(from + shift);
+  else duration = Math.max(1, cal.countSlots(from, finishSlotOf(cal, r.plannedFinish, undefined, r.plannedFinishTime) + shift));
+  const f = finishFrom(s, duration, cal); // a milestone moves as a point: f = s, at the start of its hour
+  return { start: cal.dayOf(s), duration, finish: cal.dayOf(f), startTime: slotStartTime(cal, s), finishTime: duration === 0 ? slotStartTime(cal, f) : slotEndTime(cal, f) };
 }
 
 /** A task with predecessors gets its start from them: its bar doesn't move (releasing explains why). */
@@ -112,7 +131,8 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
       let last: Point = { x: e.clientX, y: e.clientY };
       let current: Drag | null = null;
       let frame = 0;
-      const step = scale.detail === 'day' ? 0.5 : 1; // half days only where single days are shown (§7.8)
+      // Half days only where single days are shown, an hours plan's hours only at the Hour zoom (§7.8).
+      const step = scale.time ? (scale.detail === 'hour' ? 1 / scale.time.hoursPerDay : 1) : scale.detail === 'day' ? 0.5 : 1;
       const update = () => {
         const days = dragDays(last.x, x0, pane?.scrollLeft ?? 0, left0, scale.px, current !== null, step);
         if (days === null || current?.days === days) return; // the chart re-renders only when the date changes
@@ -147,7 +167,7 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
         if (!apply || !current || current.days === 0) return;
         const dates = dragDates(row.r, kind, current.days, cal);
         // Locked (a linked start, an FF task's finish): the edit is refused and the rule's toast says why.
-        if (kind === 'move') editTask(row.task.id, 'plannedStart', { date: dates.start, afternoon: dates.startPM === true });
+        if (kind === 'move') editTask(row.task.id, 'plannedStart', { date: dates.start, afternoon: dates.startPM === true, ...(dates.startTime !== undefined ? { time: dates.startTime } : {}) });
         else if (resizable(row.r)) editTask(row.task.id, 'plannedDuration', dates.duration);
         else editTask(row.task.id, 'plannedFinish', dates.finish);
       };
@@ -175,14 +195,15 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
 export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; top: number; rowHeight: number; scale: GanttScale; cal: Calendar }) {
   const { r } = drag.row;
   if (lockOf(drag) !== null) return null;
-  const { start, finish, startPM, finishMidday } = dragDates(r, drag.kind, drag.days, cal);
+  const { start, finish, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal);
   const mid = top + rowHeight / 2;
+  const hours = scale.time && startTime !== undefined && finishTime !== undefined; // at their times (§5.14)
   if (r.plannedDuration === 0) {
-    const cx = scale.x(start) + scale.px / 2;
+    const cx = hours ? timeX(scale, finish, finishTime) : scale.x(start) + scale.px / 2;
     return <path className="drag-ghost" d={`M${cx},${mid - 7} L${cx + 7},${mid} L${cx},${mid + 7} L${cx - 7},${mid} Z`} />;
   }
-  const x0 = scale.x(start) + (startPM ? scale.px / 2 : 0);
-  const x1 = scale.x(finish) + (finishMidday ? scale.px / 2 : scale.px);
+  const x0 = hours ? timeX(scale, start, startTime) : scale.x(start) + (startPM ? scale.px / 2 : 0);
+  const x1 = hours ? timeX(scale, finish, finishTime) : scale.x(finish) + (finishMidday ? scale.px / 2 : scale.px);
   return <rect className="drag-ghost" x={x0} y={mid - 8} width={Math.max(2, x1 - x0)} height={16} rx={4} />;
 }
 
@@ -190,17 +211,17 @@ export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; to
 export function DragTip({ drag, cal }: { drag: Drag; cal: Calendar }) {
   const { r } = drag.row;
   const locked = lockOf(drag);
-  const { start, finish, duration, startPM, finishMidday } = dragDates(r, drag.kind, drag.days, cal);
-  const from = withHalf(formatDateLong(start), startPM, 'afternoon');
-  const to = withHalf(formatDateLong(finish), finishMidday, 'midday');
+  const { start, finish, duration, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal);
+  const from = startTime !== undefined ? withClock(formatDateLong(start), startTime) : withHalf(formatDateLong(start), startPM, 'afternoon');
+  const to = finishTime !== undefined ? withClock(formatDateLong(finish), finishTime) : withHalf(formatDateLong(finish), finishMidday, 'midday');
   return (
     <FloatingTip at={drag.at} className="gantt-tip drag-tip" role="status">
       {locked !== null ? (
         locked
       ) : (
         <>
-          <strong>{duration === 0 || (start === finish && !startPM && !finishMidday) ? from : `${from} → ${to}`}</strong>
-          <span className="tip-sub">{duration === 0 ? 'Milestone' : formatDays(duration)}</span>
+          <strong>{duration === 0 || (start === finish && !startPM && !finishMidday && startTime === undefined) ? from : `${from} → ${to}`}</strong>
+          <span className="tip-sub">{duration === 0 ? 'Milestone' : formatDays(duration, startTime !== undefined ? 'h' : 'd')}</span>
         </>
       )}
     </FloatingTip>

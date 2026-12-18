@@ -8,12 +8,13 @@ import { planCalendar } from '../../engine/compute';
 import type { ComputeResult, Plan } from '../../engine/types';
 import { assigneeInfo, isFiltering, rowsOf, shownRows } from '../../store/selectors';
 import { closeView, setPrintPaper, useStore } from '../../store/store';
-import { formatDateLong } from '../common/format';
+import { dayEnd } from '../../engine/hours';
+import { formatDateLong, withClock } from '../common/format';
 import { Popover } from '../common/Popover';
 import { Segmented } from '../common/Segmented';
 import { useFontsReady } from '../common/useFontsReady';
 import { rowDates } from '../gantt/Gantt';
-import { daysOff, fittedScale, ganttRange, showsHolidays } from '../gantt/scale';
+import { daysOff, fittedScale, ganttRange, hoursOf, showsHolidays } from '../gantt/scale';
 import { Page, PrintChrome } from '../report/ReportPage';
 import { legendAssignees, paginate, PAPER, printColumns, rowsPerPage } from './printLayout';
 import { PrintLegend, type LegendProps } from './PrintLegend';
@@ -56,12 +57,13 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
   const rows = useMemo(() => shownRows(all, filters, pinned, collapsed), [all, filters, pinned, collapsed]);
   const info = useMemo(() => assigneeInfo(plan), [plan]);
   const calendar = useMemo(() => planCalendar(plan), [plan]);
-  const { columns, left, width: tableWidth } = printColumns(shown, mode, paper);
+  const hours = hoursOf(project.time); // an hours plan's dates have times, and its bars sit at them (§5.14)
+  const { columns, left, width: tableWidth } = printColumns(shown, mode, paper, hours !== undefined);
   const chartWidth = PAPER[paper].width - tableWidth;
   // The printed rows' range (§7.8); Plan mode draws planned bars only and no status date, so neither counts there.
   const dates = mode === 'Plan' ? rows.flatMap(({ r }) => [r.plannedStart, r.plannedFinish]) : rowDates(rows);
   const range = ganttRange(dates, mode === 'Plan' && dates.length > 0 ? dates[0]! : project.statusDate, calendar);
-  const scale = fittedScale(range.start, range.end, chartWidth, LABEL_ROOM[mode]);
+  const scale = fittedScale(range.start, range.end, chartWidth, LABEL_ROOM[mode], hours);
   const holidays = showsHolidays(scale) ? daysOff(range.start, scale.days, plan.holidays, project.workingDays) : [];
   const printed = new Set(rows.map((row) => row.task.id));
   const legend: LegendProps = {
@@ -89,7 +91,11 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
   const pages = legendHeight > 0 ? paginate(rows, perPage) : [];
 
   const filtered = isFiltering(filters);
-  const dateLine = mode === 'Plan' ? `Plan ${formatDateLong(result.summary.plannedStart)} – ${formatDateLong(result.summary.plannedFinish)}` : `Status date ${formatDateLong(project.statusDate)}`;
+  const s = result.summary;
+  const dateLine =
+    mode === 'Plan'
+      ? `Plan ${withClock(formatDateLong(s.plannedStart), s.plannedStartTime)} – ${withClock(formatDateLong(s.plannedFinish), s.plannedFinishTime)}`
+      : `Status date ${withClock(formatDateLong(project.statusDate), hours ? (project.statusTime ?? dayEnd(hours)) : undefined)}`;
   const band = { title: project.name, meta: [dateLine, preparedBy.trim() && `Prepared by ${preparedBy.trim()}`, filtered && 'Filtered'].filter(Boolean).join(' · ') };
   const empty = all.length === 0 ? 'No tasks to print yet. Add tasks in Plan mode, then print again.' : rows.length === 0 ? 'Nothing to print: no task matches the search or filters.' : null;
   const notes = [filtered && 'Search or filters are on: only the rows shown are printed.', left.length > 0 && `Not enough room for ${left.join(', ')} — hide columns or choose A3.`].filter(Boolean);
@@ -150,6 +156,7 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
                 holidays={holidays}
                 workingDays={project.workingDays}
                 statusDate={project.statusDate}
+                statusTime={project.statusTime}
                 colorBy={colorBy}
                 critical={critical}
                 info={info}

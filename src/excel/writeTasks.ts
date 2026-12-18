@@ -1,14 +1,19 @@
 // Writing the Tasks sheet (SPEC §4.8): one row per task in plan order, values only; unknown columns, styles, notes
 // and row grouping travel with their task, and ranges that covered the task rows follow them.
-import type { ComputeResult, Task, TaskResult } from '../engine/types';
-import { cellText, excelDate, isBlank, isDateFormat, isFormula, isPercentFormat, keepsTime, nameLines } from './cells';
+import type { ComputeResult, Task, TaskResult, TimeSettings } from '../engine/types';
+import { cellText, excelDate, isBlank, isDateFormat, isFormula, isPercentFormat, keepsHour, keepsTime, nameLines, timeOf } from './cells';
 import { clearNote, conditionalFormatsOf, mergesOf, validationsOf, type Cell, type CellValue, type DataValidation, type Row, type Style, type Worksheet } from './exceljs';
 import type { SourceRow, TasksLayout } from './readTasks';
-import { COLUMN_OF, DATE_FORMAT, TASK_COLUMNS, columnLetter, defaultCellStyle, readTasksHeader, statusFill, type TaskColumn, type TaskField } from './schema';
+import { COLUMN_OF, DATE_FORMAT, DATE_TIME_FORMAT, TASK_COLUMNS, columnLetter, defaultCellStyle, readTasksHeader, statusFill, type TaskColumn, type TaskField } from './schema';
 import { addTaskColumn, DURATION_RULE, isOldDurationRule } from './template';
 import { keepsUnparsed, writtenValue } from './writtenValues';
 
-export function writeTasks(ws: Worksheet, tasks: readonly Task[], result: ComputeResult, layout: TasksLayout) {
+/** Excel column width that shows `dd-mmm-yy hh:mm` whole. */
+const DATE_TIME_WIDTH = 16;
+
+/** `time`: the plan's unit and hours; an hours plan writes its dates with their times (§4.8, §5.14). */
+export function writeTasks(ws: Worksheet, tasks: readonly Task[], result: ComputeResult, layout: TasksLayout, time?: TimeSettings) {
+  const hours = time?.unit === 'Hours' ? time : undefined;
   let oldLast = 1; // last row of the task block as it is now: ranges that covered the block follow it (fitTaskBlock)
   ws.eachRow((_, n) => {
     oldLast = n;
@@ -26,6 +31,22 @@ export function writeTasks(ws: Worksheet, tasks: readonly Task[], result: Comput
     if (header.known.has(column.field) || (column.field === 'level' && !outline) || (column.field === 'scope' && !scoped)) continue;
     addTaskColumn(ws, ++last, column);
     header.known.set(column.field, last);
+  }
+  // The Variance header says its unit (§4.8): only the app's own two headers are rewritten.
+  const varianceCol = header.known.get('variance');
+  if (varianceCol !== undefined) {
+    const cell = ws.getCell(1, varianceCol);
+    const text = cellText(cell.value).trim();
+    const unitHeader = hours ? 'Variance (h)' : 'Variance (d)';
+    if ((text === 'Variance (d)' || text === 'Variance (h)') && text !== unitHeader) cell.value = unitHeader;
+  }
+  // An hours plan's dates show their time: a date column narrower than "28-Sep-26 13:00" would show ##### in Excel,
+  // so it is widened (never narrowed, §4.8).
+  if (hours) {
+    for (const column of TASK_COLUMNS) {
+      const c = column.kind === 'date' ? header.known.get(column.field) : undefined;
+      if (c !== undefined && (ws.getColumn(c).width ?? 8.43) < DATE_TIME_WIDTH) ws.getColumn(c).width = DATE_TIME_WIDTH;
+    }
   }
   const extras = new Map(header.extras.map((e) => [e.key, e.col]));
   for (const key of new Set(tasks.flatMap((t) => Object.keys(t.extra)))) {
@@ -49,7 +70,7 @@ export function writeTasks(ws: Worksheet, tasks: readonly Task[], result: Comput
     const r = results.get(task.id);
     if (!r) return;
     const row = ws.getRow(i + 2);
-    writeTaskRow(row, task, r, header.known, extras, layout, outline);
+    writeTaskRow(row, task, r, header.known, extras, layout, outline, hours);
     // With major tasks the row grouping is the outline, so Excel's +/− collapses each one (Excel goes 7 deep).
     level = outline ? Math.min(r.level - 1, 7) : ((task.source as SourceRow | undefined)?.outlineLevel ?? level);
     row.outlineLevel = level;
@@ -137,6 +158,7 @@ function writeTaskRow(
   extras: Map<string, number>,
   layout: TasksLayout,
   outline: boolean,
+  hours?: TimeSettings,
 ) {
   const source = task.source as SourceRow | undefined;
   // A task read from the file keeps its own cells' styles (a blank cell it had has none); only a new task copies the
@@ -173,9 +195,16 @@ function writeTaskRow(
     } else if (value === undefined || value === '') {
       out = null;
     } else if (column.kind === 'date') {
-      // An input date with a time of day (a 19:00 night-shift start) stays while its day (and its half) is unchanged.
-      out = !column.calc && keepsTime(original, value as string, field === 'plannedStart') ? original : excelDate(value as string);
-      if (!isDateFormat(style.numFmt)) style.numFmt = DATE_FORMAT;
+      // An input date with a time of day (a 19:00 night-shift start) stays while its day (and its half) is unchanged;
+      // an hours plan's while its hour is the same, and its dates show their time (§4.8, §5.14).
+      const keep = !column.calc && (hours ? keepsHour(original, value as string, field === 'actualFinish' ? 'finish' : 'start', hours) : keepsTime(original, value as string, field === 'plannedStart'));
+      out = keep ? original : excelDate(value as string);
+      if (hours) {
+        // A date with a time shows it; one without (an actual date typed as a date) stays a plain date, so Excel never
+        // shows a 00:00 the app doesn't use. Only the template's two formats are switched; the user's own stay.
+        const timed = timeOf(out) !== undefined;
+        if (!isDateFormat(style.numFmt) || style.numFmt === DATE_FORMAT || style.numFmt === DATE_TIME_FORMAT) style.numFmt = timed ? DATE_TIME_FORMAT : DATE_FORMAT;
+      } else if (!isDateFormat(style.numFmt)) style.numFmt = DATE_FORMAT;
     } else if (field === 'progress' && isPercentFormat(style.numFmt)) {
       out = (value as number) / 100;
     } else {

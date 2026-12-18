@@ -19,11 +19,18 @@ function parseNumber(text: string): number | null {
 
 /**
  * Planned Duration (§4.3): working days 0–MAX_DAYS in steps of half a day; another decimal is rounded to the nearest
- * half, as when it is read from Excel (§4.7).
+ * half, as when it is read from Excel (§4.7). `hoursPerDay`: an hours plan's (§5.14), whose durations are whole hours.
  */
-export function parseDuration(text: string): NumberInput {
+export function parseDuration(text: string, hoursPerDay?: number): NumberInput {
   if (text.trim() === '') return {};
   const n = parseNumber(text);
+  if (hoursPerDay !== undefined) {
+    if (n === null) return { error: 'Enter working hours, e.g. 4' };
+    if (n < 0) return { error: "Duration can't be negative" };
+    const hours = Math.round(n);
+    if (hours > MAX_DAYS * hoursPerDay) return { error: `Duration must be 0–${MAX_DAYS * hoursPerDay} hours` };
+    return { value: hours, note: hours !== n ? `Rounded to ${hours} hour${hours === 1 ? '' : 's'} — whole hours` : undefined };
+  }
   if (n === null) return { error: 'Enter working days, e.g. 5 or 0.5' };
   if (n < 0) return { error: "Duration can't be negative" };
   const days = Math.round(n * 2) / 2;

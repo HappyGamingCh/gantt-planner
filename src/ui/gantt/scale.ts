@@ -1,8 +1,9 @@
 // Time scale of the Gantt (SPEC §7.8): visible range, pixels per day, timeline header labels. Pure functions.
-import { PX_PER_DAY, type Zoom } from '../../config';
+import { PX_PER_DAY, PX_PER_HOUR, type Zoom } from '../../config';
 import type { Calendar } from '../../engine/calendar';
 import { dayOfWeek, fromDayNumber, toDayNumber, weekdayOf } from '../../engine/dates';
-import type { Holiday, ISODate } from '../../engine/types';
+import { dayEnd, dayFraction, hourStart } from '../../engine/hours';
+import type { Holiday, ISODate, TimeSettings } from '../../engine/types';
 import { MONTHS } from '../common/format';
 
 /** Earliest date − 3 working days → latest date + 5 working days; the status date counts as one of the dates. */
@@ -22,7 +23,7 @@ export function dayCount(start: ISODate, end: ISODate): number {
 }
 
 /** Pixels per day; Fit = the largest scale that shows every day in `viewWidth`, between Month and Day. */
-export function pxPerDay(zoom: Zoom, days: number, viewWidth: number): number {
+export function pxPerDay(zoom: Exclude<Zoom, 'hour'>, days: number, viewWidth: number): number {
   if (zoom !== 'fit') return PX_PER_DAY[zoom];
   return Math.min(PX_PER_DAY.day, Math.max(PX_PER_DAY.month, viewWidth / Math.max(days, 1)));
 }
@@ -30,6 +31,22 @@ export function pxPerDay(zoom: Zoom, days: number, viewWidth: number): number {
 /** Bottom tier of the timeline: day numbers, ISO weeks, or week ticks, by how much room a day gets. */
 export function detailFor(px: number): 'day' | 'week' | 'month' {
   return px >= 20 ? 'day' : px >= 10 ? 'week' : 'month';
+}
+
+/** An hours plan's working hours, or undefined for a days plan (whose dates have no time). */
+export const hoursOf = (time: TimeSettings | undefined): TimeSettings | undefined => (time?.unit === 'Hours' ? time : undefined);
+
+/** The status date line (§7.8): at the end of its day, or at an hours plan's status time (the end of its working day without one). */
+export function statusX(scale: Pick<GanttScale, 'x' | 'px' | 'time'>, statusDate: ISODate, statusTime?: number): number {
+  return scale.time ? timeX(scale, statusDate, statusTime ?? dayEnd(scale.time)) : scale.x(statusDate) + scale.px;
+}
+
+/** The zoom in use: the Hour zoom is an hours plan's; a days plan shows Day in its place (§7.8). */
+export const zoomFor = (zoom: Zoom, time: TimeSettings | undefined): Zoom => (zoom === 'hour' && !hoursOf(time) ? 'day' : zoom);
+
+/** Where a date's time falls (§7.8): its share of the working day into the day's column; a days plan's, its left edge. */
+export function timeX(scale: Pick<GanttScale, 'x' | 'px' | 'time'>, d: ISODate, minutes: number): number {
+  return scale.x(d) + (scale.time ? scale.px * dayFraction(minutes, scale.time) : 0);
 }
 
 /** ISO 8601 week number (weeks start on Monday). */
@@ -46,6 +63,24 @@ export interface Segment {
   day: number;
   days: number;
 }
+
+/** Top tier at the Hour zoom: one segment per day, e.g. "Mon 2 Nov 2026". */
+export function daySegments(start: ISODate, days: number): Segment[] {
+  const first = toDayNumber(start);
+  return Array.from({ length: days }, (_, i) => {
+    const d = fromDayNumber(first + i);
+    return { label: `${WEEKDAYS[dayOfWeek(d)]} ${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`, day: i, days: 1 };
+  });
+}
+
+/** Bottom tier at the Hour zoom: each working hour of each day, labelled with the hour it starts ("08"). */
+export function hourSegments(days: number, time: TimeSettings): Segment[] {
+  const h = time.hoursPerDay;
+  const labels = Array.from({ length: h }, (_, k) => String(Math.floor(hourStart(k, time) / 60) % 24).padStart(2, '0'));
+  return Array.from({ length: days * h }, (_, i) => ({ label: labels[i % h]!, day: Math.floor(i / h) + (i % h) / h, days: 1 / h }));
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /** Top tier: one segment per month, e.g. "Nov 2026". */
 export function monthSegments(start: ISODate, days: number): Segment[] {
@@ -78,16 +113,22 @@ export function bottomSegments(start: ISODate, days: number, detail: 'day' | 'we
   return segments;
 }
 
-/** Vertical grid lines, as day offsets: every Monday; with day detail, every other day boundary as well. */
-export function gridColumns(scale: GanttScale): { weeks: number[]; days: number[] } {
+/**
+ * Vertical grid lines, as day offsets: every Monday; with day detail, every other day boundary as well; at the Hour
+ * zoom, every day boundary and (`hours`, lighter) the hours inside each day.
+ */
+export function gridColumns(scale: GanttScale): { weeks: number[]; days: number[]; hours: number[] } {
   const first = toDayNumber(scale.start);
   const weeks: number[] = [];
   const days: number[] = [];
+  const hours: number[] = [];
+  const h = scale.detail === 'hour' && scale.time ? scale.time.hoursPerDay : 0;
   for (let i = 0; i < scale.days; i++) {
     if (dayOfWeek(fromDayNumber(first + i)) === 1) weeks.push(i);
-    else if (scale.detail === 'day' && i > 0) days.push(i);
+    else if ((scale.detail === 'day' || scale.detail === 'hour') && i > 0) days.push(i);
+    for (let k = 1; k < h; k++) hours.push(i + k / h);
   }
-  return { weeks, days };
+  return { weeks, days, hours };
 }
 
 /** Holiday columns are drawn whenever a day is at least Month-wide (SPEC §7.8), whatever the zoom. */
@@ -190,16 +231,21 @@ export interface GanttScale {
   /** Pixels per day. */
   px: number;
   width: number;
-  detail: 'day' | 'week' | 'month';
+  /** Hour: the Hour zoom of an hours plan (§7.8). */
+  detail: 'hour' | 'day' | 'week' | 'month';
   /** Left edge of a day. */
   x(d: ISODate): number;
+  /** An hours plan's working hours: marks start and end at their times inside the day's column (timeX). */
+  time?: TimeSettings;
 }
 
-export function makeScale(start: ISODate, end: ISODate, zoom: Zoom, viewWidth: number): GanttScale {
+/** `time`: the plan's (hoursOf); the Hour zoom needs one, and is the Day zoom without. */
+export function makeScale(start: ISODate, end: ISODate, zoom: Zoom, viewWidth: number, time?: TimeSettings): GanttScale {
   const days = dayCount(start, end);
-  const px = pxPerDay(zoom, days, viewWidth);
+  const byHour = zoom === 'hour' && time !== undefined;
+  const px = byHour ? PX_PER_HOUR * time.hoursPerDay : pxPerDay(zoom === 'hour' ? 'day' : zoom, days, viewWidth);
   const first = toDayNumber(start);
-  return { start, days, px, width: days * px, detail: detailFor(px), x: (d) => (toDayNumber(d) - first) * px };
+  return { start, days, px, width: days * px, detail: byHour ? 'hour' : detailFor(px), x: (d) => (toDayNumber(d) - first) * px, ...(time ? { time } : {}) };
 }
 
 /**
@@ -218,9 +264,9 @@ const TAIL_DAYS = 5;
  * A scale that fits [start, end] into `width` px (the report's Gantt appendix). With `labelRoom`, the scale shrinks
  * when needed so that at least `labelRoom` px remain right of the latest date for its bar label.
  */
-export function fittedScale(start: ISODate, end: ISODate, width: number, labelRoom = 0): GanttScale {
+export function fittedScale(start: ISODate, end: ISODate, width: number, labelRoom = 0, time?: TimeSettings): GanttScale {
   const days = dayCount(start, end);
   const px = Math.min(width / days, (width - labelRoom) / Math.max(days - TAIL_DAYS, 1));
   const first = toDayNumber(start);
-  return { start, days, px, width: days * px, detail: detailFor(px), x: (d) => (toDayNumber(d) - first) * px };
+  return { start, days, px, width: days * px, detail: detailFor(px), x: (d) => (toDayNumber(d) - first) * px, ...(time ? { time } : {}) };
 }

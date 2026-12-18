@@ -1,6 +1,6 @@
 // A major task in the drawer (SPEC §7.9): its calculated values, read-only; only its name and Remarks are the user's.
 import type { TaskResult } from '../../engine/types';
-import { formatDate, formatDays, formatVariance, plural, withHalf } from '../common/format';
+import { formatDate, formatDays, formatVariance, placeText, plural, unitOf } from '../common/format';
 
 export function SummaryDetails({ r }: { r: TaskResult }) {
   const finish = r.summary?.actualFinish;
@@ -11,8 +11,7 @@ export function SummaryDetails({ r }: { r: TaskResult }) {
       <dl className="drawer-facts">
         <dt>Planned</dt>
         <dd>
-          {withHalf(formatDate(r.plannedStart), r.plannedStartPM, 'afternoon')} → {withHalf(formatDate(r.plannedFinish), r.plannedFinishMidday, 'midday')} ·{' '}
-          {formatDays(r.plannedDuration)}
+          {placeText(r, 'planned', 'start')} → {placeText(r, 'planned', 'finish')} · {formatDays(r.plannedDuration, unitOf(r))}
         </dd>
         <dt>Progress</dt>
         <dd>{r.progress}%</dd>
@@ -20,11 +19,11 @@ export function SummaryDetails({ r }: { r: TaskResult }) {
         <dd>{r.actualStart ? `${formatDate(r.actualStart)} → ${finish ? formatDate(finish) : '…'}` : '—'}</dd>
         <dt>Forecast</dt>
         <dd>
-          {withHalf(formatDate(r.forecastStart), r.forecastStartPM, 'afternoon')} → {withHalf(formatDate(r.forecastFinish), r.forecastFinishMidday, 'midday')}
+          {placeText(r, 'forecast', 'start')} → {placeText(r, 'forecast', 'finish')}
           {r.variance !== 0 && (
             <>
               {' · '}
-              <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance)}</span>
+              <span className={r.variance > 0 ? 'text-late' : 'text-early'}>{formatVariance(r.variance, unitOf(r))}</span>
             </>
           )}
         </dd>

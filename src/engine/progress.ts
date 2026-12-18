@@ -1,7 +1,9 @@
 // Progress metrics (SPEC §5.8). Every task weighs the same; milestones are excluded from percentages and task counts.
 import { SCHEDULE_STATE_BANDS } from '../config';
-import { halfOf, type Calendar } from './calendar';
+import { statusSlotOf } from './actuals';
+import type { Calendar, Slot } from './calendar';
 import { addDays } from './dates';
+import { slotEndTime, slotStartTime } from './schedule';
 import { actualPctAt, mean, plannedPct } from './scurve';
 import type { AssigneeSummary, ISODate, Project, ProjectSummary, Resource, ScheduleState, TaskCalc } from './types';
 
@@ -27,8 +29,15 @@ function countStatuses(work: readonly TaskCalc[]) {
 }
 
 /** `rows`: the tasks that count (cancelled ones left out, §5.13); `scope`: the counts of §5.13 for the KPI strip. */
-export function summarizeProject(rows: readonly TaskCalc[], project: Project, cal: Calendar, scope: ProjectSummary['scope'] = { cancelled: 0, added: 0 }): ProjectSummary {
+export function summarizeProject(
+  rows: readonly TaskCalc[],
+  project: Project,
+  cal: Calendar,
+  scope: ProjectSummary['scope'] = { cancelled: 0, added: 0 },
+  statusSlot: Slot = statusSlotOf(project.statusDate, undefined, cal),
+): ProjectSummary {
   const sd = project.statusDate;
+  const hours = cal.time.unit === 'Hours';
   const work = rows.filter((t) => !t.isMilestone);
   const milestones = rows.filter((t) => t.isMilestone);
 
@@ -53,7 +62,8 @@ export function summarizeProject(rows: readonly TaskCalc[], project: Project, ca
   const actualAt = (d: ISODate) => mean(work.map((t) => actualPctAt(t, d, sd, cal)));
   const plannedAt = (d: ISODate) => mean(work.map((t) => plannedPct(t, d, cal)));
   const actualPct = mean(work.map((t) => t.progress));
-  const plannedPctAtSD = plannedAt(sd);
+  // An hours plan's planned % is as of the status time (§5.14).
+  const plannedPctAtSD = hours ? mean(work.map((t) => plannedPct(t, sd, cal, statusSlot))) : plannedAt(sd);
   const variancePts = round1(actualPct - plannedPctAtSD);
   // "This week": the 7 days ending at the status date.
   const weekStart = addDays(sd, -7);
@@ -62,9 +72,10 @@ export function summarizeProject(rows: readonly TaskCalc[], project: Project, ca
     plannedStart,
     plannedFinish,
     forecastFinish,
-    finishVariance: done ? cal.workdayDiff(plannedFinish, forecastFinish) : cal.halfDiff(pf, ff) / 2,
-    durationDays: rows.length === 0 ? 0 : cal.countHalves(ps, pf) / 2,
-    elapsedDays: rows.length === 0 ? 0 : cal.countHalves(ps, Math.min(halfOf(sd, true), pf)) / 2,
+    ...(hours && rows.length > 0 ? { plannedStartTime: slotStartTime(cal, ps), plannedFinishTime: slotEndTime(cal, pf), forecastFinishTime: slotEndTime(cal, ff) } : {}),
+    finishVariance: hours ? cal.slotDiff(pf, ff) : done ? cal.workdayDiff(plannedFinish, forecastFinish) : cal.slotDiff(pf, ff) / 2,
+    durationDays: rows.length === 0 ? 0 : cal.amountOf(cal.countSlots(ps, pf)),
+    elapsedDays: rows.length === 0 ? 0 : cal.amountOf(cal.countSlots(ps, Math.min(statusSlot, pf))),
     actualPct,
     plannedPct: plannedPctAtSD,
     variancePts,
@@ -87,7 +98,9 @@ export function summarizeByAssignee(
   resources: readonly Resource[],
   statusDate: ISODate,
   cal: Calendar,
+  statusSlot?: Slot,
 ): AssigneeSummary[] {
+  const through = cal.time.unit === 'Hours' ? statusSlot : undefined; // an hours plan: as of the status time (§5.14)
   const groups = new Map<string, { name: string; type?: Resource['type']; tasks: TaskCalc[] }>();
   for (const r of resources) {
     const key = r.name.trim().toLowerCase();
@@ -119,7 +132,7 @@ export function summarizeByAssignee(
     .map((g) => {
       const counts = countStatuses(g.tasks);
       const actualPct = mean(g.tasks.map((t) => t.progress));
-      const planned = mean(g.tasks.map((t) => plannedPct(t, statusDate, cal)));
+      const planned = mean(g.tasks.map((t) => plannedPct(t, statusDate, cal, through)));
       return {
         name: g.name,
         type: g.type,

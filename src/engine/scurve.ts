@@ -1,8 +1,8 @@
 // S-curve data (SPEC §5.9) and the per-task curve values shared with progress metrics (§5.8).
 // Linear segments are measured in working halves (§5.1) with end-of-day values: day d includes the work of day d.
-import { halfOf, type Calendar } from './calendar';
+import { statusSlotOf } from './actuals';
+import type { Calendar, Slot } from './calendar';
 import { fromDayNumber, toDayNumber } from './dates';
-import { halvesOf } from './schedule';
 import type { ISODate, SCurvePoint, TaskCalc } from './types';
 
 /** At most about this many points: a longer span (only absurd durations or lags make one) is sampled every few days. */
@@ -13,17 +13,25 @@ export function mean(values: readonly number[]): number {
 }
 
 /**
- * Share of the task's planned work done by the end of day d (a 0.5-day task: 100 at the end of its day). `ps`: the half
- * it starts in; without it, the morning of Planned Start.
+ * Share of the task's planned work done by the end of day d (a 0.5-day task: 100 at the end of its day). `ps`: the slot
+ * it starts in; without it, the start of Planned Start. `through`: the last slot done instead of the end of d (an hours
+ * plan's status time, §5.14).
  */
 export function plannedPct(
-  t: Pick<TaskCalc, 'plannedStart' | 'plannedDuration' | 'plannedFinish'> & Partial<Pick<TaskCalc, 'ps'>>,
+  t: Pick<TaskCalc, 'plannedStart' | 'plannedDuration' | 'plannedFinish'> & Partial<Pick<TaskCalc, 'ps' | 'pf'>>,
   d: ISODate,
   cal: Calendar,
+  through?: Slot,
 ): number {
-  if (d < t.plannedStart) return 0;
-  if (d >= t.plannedFinish) return 100;
-  return Math.min(100, (cal.countHalves(t.ps ?? halfOf(t.plannedStart), halfOf(d, true)) / Math.max(1, halvesOf(t.plannedDuration))) * 100);
+  const ps = t.ps ?? cal.slotOf(t.plannedStart);
+  if (through === undefined) {
+    if (d < t.plannedStart) return 0;
+    if (d >= t.plannedFinish) return 100;
+  } else {
+    if (through < ps) return 0;
+    if (through >= (t.pf ?? cal.endOfDay(cal.slotOf(t.plannedFinish)))) return 100;
+  }
+  return Math.min(100, (cal.countSlots(ps, through ?? cal.endOfDay(cal.slotOf(d))) / Math.max(1, cal.slotsOf(t.plannedDuration))) * 100);
 }
 
 /** Actual series value at d (d ≤ status date). */
@@ -36,16 +44,16 @@ export function actualPctAt(t: TaskCalc, d: ISODate, statusDate: ISODate, cal: C
 }
 
 /** Forecast series value at d (d > status date). */
-export function forecastPctAt(t: TaskCalc, d: ISODate, statusDate: ISODate, cal: Calendar): number {
+export function forecastPctAt(t: TaskCalc, d: ISODate, statusDate: ISODate, cal: Calendar, statusSlot = statusSlotOf(statusDate, undefined, cal)): number {
   if (t.calcFinish !== undefined || d >= t.forecastFinish) return 100;
-  const end = halfOf(d, true);
+  const end = cal.endOfDay(cal.slotOf(d));
   if (t.calcStart !== undefined) {
     // In progress: from Progress at the status date to 100 at Forecast Finish, measured from R.
-    const r = halfOf(cal.nextWorkday(statusDate));
-    return t.progress + ((100 - t.progress) * cal.countHalves(r, end)) / Math.max(1, cal.countHalves(r, t.ff));
+    const r = cal.snapSlot(statusSlot + 1);
+    return t.progress + ((100 - t.progress) * cal.countSlots(r, end)) / Math.max(1, cal.countSlots(r, t.ff));
   }
   if (d < t.forecastStart) return 0;
-  return (100 * cal.countHalves(t.fs, end)) / Math.max(1, cal.countHalves(t.fs, t.ff));
+  return (100 * cal.countSlots(t.fs, end)) / Math.max(1, cal.countSlots(t.fs, t.ff));
 }
 
 /**
@@ -53,7 +61,9 @@ export function forecastPctAt(t: TaskCalc, d: ISODate, statusDate: ISODate, cal:
  * plus the status date itself when it falls in range on a non-working day. Values are means over non-milestones.
  * A span longer than MAX_POINTS days is sampled every few days; the status date and the last day are always kept.
  */
-export function buildSCurve(rows: readonly TaskCalc[], statusDate: ISODate, cal: Calendar): SCurvePoint[] {
+export function buildSCurve(rows: readonly TaskCalc[], statusDate: ISODate, cal: Calendar, statusSlot = statusSlotOf(statusDate, undefined, cal)): SCurvePoint[] {
+  // An hours plan's status-date point is as of the status time (§5.14); every other point is the end of its day.
+  const through = (d: ISODate) => (cal.time.unit === 'Hours' && d === statusDate ? statusSlot : undefined);
   if (rows.length === 0) return [];
   const work = rows.filter((t) => !t.isMilestone);
   let start = rows[0].plannedStart;
@@ -81,9 +91,9 @@ export function buildSCurve(rows: readonly TaskCalc[], statusDate: ISODate, cal:
   for (const n of days) {
     const d = fromDayNumber(n);
     if (!cal.isWorkday(d) && d !== statusDate) continue;
-    const planned = mean(work.map((t) => plannedPct(t, d, cal)));
+    const planned = mean(work.map((t) => plannedPct(t, d, cal, through(d))));
     const actual = d <= statusDate ? mean(work.map((t) => actualPctAt(t, d, statusDate, cal))) : null;
-    const forecast = d < statusDate ? null : d === statusDate ? actual : mean(work.map((t) => forecastPctAt(t, d, statusDate, cal)));
+    const forecast = d < statusDate ? null : d === statusDate ? actual : mean(work.map((t) => forecastPctAt(t, d, statusDate, cal, statusSlot)));
     points.push({ date: d, planned, actual, forecast });
   }
   return points;

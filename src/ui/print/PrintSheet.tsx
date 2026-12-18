@@ -4,7 +4,7 @@ import type { ColorBy } from '../../config';
 import type { Holiday, ISODate } from '../../engine/types';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { barPaint, LABEL_DX, Links, MarkLabel, PlanMark, SummaryMark, TrackMark } from '../gantt/bars';
-import { gridColumns, showsWeekends, weekendDays, type GanttScale } from '../gantt/scale';
+import { gridColumns, showsWeekends, statusX, weekendDays, type GanttScale } from '../gantt/scale';
 import { Timeline } from '../gantt/Timeline';
 import { cellText, cellTone, HEAD_HEIGHT, LEVEL_INDENT, PRINT_ROW, type PrintColumn } from './printLayout';
 
@@ -25,18 +25,20 @@ export interface SheetProps {
   /** The project's working weekdays: only a worked Saturday or Sunday gets the weekend mark (§7.8). */
   workingDays?: readonly number[];
   statusDate: ISODate;
+  /** An hours plan's status time (§5.14). */
+  statusTime?: number;
   colorBy: ColorBy;
   critical: boolean;
   info: Map<string, AssigneeInfo>;
 }
 
 export function PrintSheet(props: SheetProps) {
-  const { mode, chartWidth, scale, holidays, workingDays, statusDate } = props;
+  const { mode, chartWidth, scale, holidays, workingDays, statusDate, statusTime } = props;
   return (
     <div className="print-gantt">
       <PrintTable {...props} />
       <div className="print-chart" style={{ width: chartWidth }}>
-        <Timeline scale={scale} width={chartWidth} holidays={holidays} workingDays={workingDays} statusDate={mode === 'Track' ? statusDate : undefined} />
+        <Timeline scale={scale} width={chartWidth} holidays={holidays} workingDays={workingDays} statusDate={mode === 'Track' ? statusDate : undefined} statusTime={statusTime} />
         <PrintChart {...props} />
       </div>
     </div>
@@ -94,12 +96,12 @@ function PrintCell({ column, row, colorBy, info }: { column: PrintColumn; row: R
   );
 }
 
-function PrintChart({ rows, all, first, mode, chartWidth: width, scale, holidays, workingDays, statusDate, colorBy, critical, info }: SheetProps) {
+function PrintChart({ rows, all, first, mode, chartWidth: width, scale, holidays, workingDays, statusDate, statusTime, colorBy, critical, info }: SheetProps) {
   const height = rows.length * PRINT_ROW;
   const { weeks, days } = gridColumns(scale);
   const vlines = (list: number[]) => list.map((i) => `M${i * scale.px + 0.5},0V${height}`).join('');
   const Mark = mode === 'Plan' ? PlanMark : TrackMark;
-  const sdX = scale.x(statusDate) + scale.px;
+  const sdX = statusX(scale, statusDate, statusTime);
   return (
     <svg className={`gantt-chart gantt-${mode.toLowerCase()}`} width={width} height={height} aria-hidden="true">
       <g className="lanes">

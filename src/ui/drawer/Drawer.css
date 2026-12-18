@@ -140,6 +140,19 @@
   grid-template-columns: 1fr 76px 1fr;
 }
 
+/* An hours plan (§7.9): a date and a time need the row's width, so Finish goes under Start, beside nothing */
+.drawer-row-hours {
+  grid-template-columns: 1fr 76px;
+}
+
+.drawer-row-hours > :last-child {
+  grid-column: 1;
+}
+
+.drawer-row-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* A field: its 12 px label over the input */
 .drawer-field {
   display: grid;

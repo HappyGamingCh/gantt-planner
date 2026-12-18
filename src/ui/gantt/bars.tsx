@@ -5,11 +5,12 @@ import { memo, type PointerEvent } from 'react';
 import type { ColorBy } from '../../config';
 import type { Task, TaskResult } from '../../engine/types';
 import { assigneeKey, type AssigneeInfo, type Row } from '../../store/selectors';
-import { formatDayMonth, formatVariance } from '../common/format';
+import { dayEnd } from '../../engine/hours';
+import { formatDayMonth, formatVariance, unitOf, withClock } from '../common/format';
 import { STATUS_SLUG } from '../common/status';
 import { arrowHead, LINK_GAP, linkPath } from './arrows';
 import { movable, resizable, type DragKind } from './drag';
-import type { GanttScale } from './scale';
+import { timeX, type GanttScale } from './scale';
 
 const HALF = 6; // milestone diamond: 12 px across
 /** Critical ring around a diamond: 4.5 px further out along each axis (≈ 3.2 px square to its edges), so the 2 px ring
@@ -31,11 +32,17 @@ export function handleSpan(x1: number, width: number): { x: number; width: numbe
 
 /**
  * Where a task's mark starts and ends on the chart, in the given mode. A start in the afternoon begins in the middle of
- * its day column and a finish at midday ends in the middle of its last (§7.8); a milestone is centred on its day.
+ * its day column and a finish at midday ends in the middle of its last (§7.8); a milestone is centred on its day. In an
+ * hours plan (the scale has its hours) each end is at its time, and a milestone at its moment.
  */
 export function span(r: TaskResult, mode: 'Plan' | 'Track', scale: GanttScale): { x0: number; x1: number; milestone: boolean } {
   const plan = mode === 'Plan';
   const [start, finish] = plan ? [r.plannedStart, r.plannedFinish] : [r.forecastStart, r.forecastFinish];
+  if (scale.time) {
+    const x0 = timeX(scale, start, (plan ? r.plannedStartTime : r.forecastStartTime) ?? scale.time.workStart);
+    const x1 = timeX(scale, finish, (plan ? r.plannedFinishTime : r.forecastFinishTime) ?? dayEnd(scale.time));
+    return r.plannedDuration === 0 && !r.summary ? { x0: x1 - HALF, x1: x1 + HALF, milestone: true } : { x0, x1, milestone: false };
+  }
   if (r.plannedDuration === 0 && !r.summary) {
     const cx = scale.x(finish) + scale.px / 2;
     return { x0: cx - HALF, x1: cx + HALF, milestone: true };
@@ -209,7 +216,7 @@ export function MarkLabel({
     );
   }
   if (mode === 'Plan') {
-    const text = milestone ? formatDayMonth(r.plannedFinish) : task.assigned.join(', ');
+    const text = milestone ? withClock(formatDayMonth(r.plannedFinish), r.plannedFinishTime) : task.assigned.join(', ');
     return text ? (
       <text className="bar-label" x={x1 + dx} y={mid}>
         {text}
@@ -219,8 +226,8 @@ export function MarkLabel({
   // Track bars: level with the 14 px bar at the top of the 22 px stack.
   return (
     <text className="bar-label" x={x1 + dx} y={milestone ? mid : top + (rowHeight - 22) / 2 + 7}>
-      {milestone ? formatDayMonth(r.forecastFinish) : `${r.progress}%`}
-      {r.status === 'Late' && <tspan className="label-late"> · {formatVariance(r.variance)}</tspan>}
+      {milestone ? withClock(formatDayMonth(r.forecastFinish), r.forecastFinishTime) : `${r.progress}%`}
+      {r.status === 'Late' && <tspan className="label-late"> · {formatVariance(r.variance, unitOf(r))}</tspan>}
     </text>
   );
 }

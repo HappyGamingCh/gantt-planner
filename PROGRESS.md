@@ -382,6 +382,22 @@ Full code audit after M5: 14 area finders (engine, Excel read/write, store, file
 ### Owner checks still open
 - Try Scope on a copy of a real plan: cancel a task in Track mode, mark an addition, the report, Save, and the file in Excel.
 
+## Durations in hours · done 2026-12-18 (owner request)
+
+### Acceptance
+- [x] SPEC first (the owner agreed to all five points of `docs/proposal-hours.md`): §1.2, §2, §4.2–§4.8, §5.1, §5.11, new §5.14, §7.4–§7.9, §7.14, §8, §9.3, §11.1, §12, §15, §17 (7 decisions)
+- [x] Excel: Project › Duration Unit, Hours per Day, Work Starts, Break (unreadable text `W_BAD_HOURS`, a default used, the text written back until set in the app); a file without them is a days plan and gets none; dates with times read and written (`dd-mmm-yy hh:mm` where the template's format is; a date without a time stays a plain date; narrow date columns widened); durations `4`, `4h`, `0.5d`; lags in hours or `d`; Status Date with its time; the header `Variance (h)` / `Variance (d)`
+- [x] Engine: one calendar counting slots — half days in a days plan, working hours in an hours plan (breaks skipped, holidays whole days); FS/SS/FF, lags, milestones (one moment), the status time and R, remaining hours, variance, float, critical path, S-curve and progress in hours; a days plan calculates exactly as before
+- [x] Settings › General: Durations in Days / Hours, Hours per day, Work starts at, an optional Break, the working hours shown and checked; another unit only in Plan mode, converting every duration and lag (listed in Changes) in one undo step
+- [x] App: grid and drawer show hours (`4h`, `+3h`) and dates with times, date-time editors; header status time; KPI strip "Hour 20 of 136", "32h · 4 working days"; Gantt bars at their times, the Hour zoom (first in the list, hours plans only) with hour columns and drag by the hour; report, Print Gantt and the Gantt appendix with times; predecessor edits, Link, Unlink and Renumber keep a `d` lag
+- [x] A days plan calculates exactly as before: 3,000 random plans (FF, Scope, half days, actuals, outlines) identical to the engine before hours, and 750 with FF links and cancelled tasks hold every link and float; hours plans: 300 random plans (1–24 hours, breaks, holidays) — 2,506 links hold, every linked start is as early as its links allow, and 3,045 floats equal the delay found by brute force
+- [x] `npm run typecheck` clean; `npm test` 81 files, 995 tests (also with `TZ=UTC CI=1`); build 1.79 MB
+- [x] `file://` in headless Chrome and Edge, 18/18 checks each on the sample: Settings › Hours with the break (working hours and the conversion note), durations to hours, a 3-hour task from 11:00 to 15:00 over the break, the Hour zoom (days on top, 08 09 10 11 13 … below), a drag by one hour to 13:00–16:00, the status time 10:00 (line, KPI "Hour 18 of 136"), the reached start milestone still on time, the report in hours, Save, no network, no console errors; the FF (16/16) and Scope (13/13) checks still pass; the saved file reads back with no change, and Excel 365 opens it without repair, showing `28-Sep-26 13:00`, Duration Unit Hours and the hours fields
+
+### Owner checks still open
+- Try an hours plan on a copy of a real one: Settings › Hours, a few tasks with times, Track mode with a status time, the report, Save, and the file in Excel.
+
 ## Next, waiting for the owner (2026-12-18)
-- Duration in hours: `docs/proposal-hours.md` (decisions listed at its end). Nothing built yet.
-- ~~Cancelled tasks: `docs/proposal-cancel.md`.~~ Agreed with changes 2026-12-18; built below.
+- ~~Duration in hours: `docs/proposal-hours.md`.~~ Agreed 2026-12-18; built above.
+- ~~Cancelled tasks: `docs/proposal-cancel.md`.~~ Agreed with changes 2026-12-18; built above.
+- Nothing else is waiting.

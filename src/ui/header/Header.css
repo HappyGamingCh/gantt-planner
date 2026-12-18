@@ -194,6 +194,12 @@
   font-weight: var(--fw-semibold);
 }
 
+/* An hours plan's date and time side by side (§7.4) */
+.status-date-when {
+  display: inline-flex;
+  gap: var(--sp-1);
+}
+
 .status-date-value {
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);

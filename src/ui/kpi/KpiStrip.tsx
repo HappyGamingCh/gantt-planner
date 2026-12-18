@@ -5,8 +5,8 @@ import type { ReactNode } from 'react';
 import type { ComputeResult, Plan, ScheduleState } from '../../engine/types';
 import { assigneeCount } from '../../store/selectors';
 import { setFilters, toggleKpis, useStore, type Filters } from '../../store/store';
-import { formatDate, formatDays, formatPct, formatPts, formatVariance } from '../common/format';
-import { PLAN_DURATION_HINT, trackHints } from './hints';
+import { formatDate, formatDays, formatPct, formatPts, formatVariance, withClock } from '../common/format';
+import { PLAN_DURATION_HINT, PLAN_HOURS_HINT, trackHints } from './hints';
 import './KpiStrip.css';
 
 /** The grid shows late tasks only (the status filter is exactly "Late"). */
@@ -83,6 +83,8 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
   // so status counts here would disagree with it.
   const milestones = <CaptionParts parts={tasksCaption(s)} />;
   const left = Math.max(0, s.durationDays - s.elapsedDays);
+  // An hours plan counts hours and its dates have times (§7.5).
+  const hours = s.plannedStartTime !== undefined;
   const lateLabel = onShowLate ? (
     <button type="button" className="kpi-state kpi-bad kpi-link" aria-pressed={lateOn} title={lateOn ? 'Remove the Late filter' : 'Show late tasks and milestones'} onClick={onShowLate}>
       {late} late
@@ -113,15 +115,15 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
       />
       <Card
         label="Finish"
-        value={empty ? '—' : formatDate(s.forecastFinish)}
+        value={empty ? '—' : withClock(formatDate(s.forecastFinish), s.forecastFinishTime)}
         extra={
           !empty && (
             <span className={`kpi-chip ${s.finishVariance > 0 ? 'kpi-bad' : s.finishVariance < 0 ? 'kpi-good' : ''}`}>
-              {s.finishVariance === 0 ? 'on time' : formatVariance(s.finishVariance)}
+              {s.finishVariance === 0 ? 'on time' : formatVariance(s.finishVariance, hours ? 'h' : 'd')}
             </span>
           )
         }
-        caption={empty ? NO_TASKS : `planned ${formatDate(s.plannedFinish)}`}
+        caption={empty ? NO_TASKS : `planned ${withClock(formatDate(s.plannedFinish), s.plannedFinishTime)}`}
         hint={empty ? undefined : hints.finish}
       />
       <Card
@@ -142,8 +144,8 @@ export function TrackCards({ result, onShowLate, lateOn = false }: { result: Com
       </Card>
       <Card
         label="Time"
-        value={empty ? '—' : `Day ${s.elapsedDays} of ${s.durationDays}`}
-        caption={empty ? undefined : `${left} working day${left === 1 ? '' : 's'} left`}
+        value={empty ? '—' : `${hours ? 'Hour' : 'Day'} ${s.elapsedDays} of ${s.durationDays}`}
+        caption={empty ? undefined : `${left} working ${hours ? 'hour' : 'day'}${left === 1 ? '' : 's'} left`}
         hint={empty ? undefined : hints.time}
       >
         {!empty && (
@@ -183,11 +185,18 @@ function CaptionParts({ parts }: { parts: string[] }) {
 
 function PlanCards({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const s = result.summary;
+  // An hours plan (§7.5): "32h", with the working days that makes.
+  const perDay = s.plannedStartTime !== undefined && plan.project.time ? plan.project.time.hoursPerDay : undefined;
+  const workDays = perDay === undefined ? 0 : Math.round((s.durationDays / perDay) * 10) / 10;
   return (
     <>
-      <Card label="Start" value={formatDate(s.plannedStart)} />
-      <Card label="Finish" value={formatDate(s.plannedFinish)} />
-      <Card label="Duration" value={formatDays(s.durationDays)} caption="working days" hint={PLAN_DURATION_HINT} />
+      <Card label="Start" value={withClock(formatDate(s.plannedStart), s.plannedStartTime)} />
+      <Card label="Finish" value={withClock(formatDate(s.plannedFinish), s.plannedFinishTime)} />
+      {perDay === undefined ? (
+        <Card label="Duration" value={formatDays(s.durationDays)} caption="working days" hint={PLAN_DURATION_HINT} />
+      ) : (
+        <Card label="Duration" value={formatDays(s.durationDays, 'h')} caption={`${workDays} working day${workDays === 1 ? '' : 's'}`} hint={PLAN_HOURS_HINT} />
+      )}
       <Card label="Tasks" value={String(s.counts.total)} caption={scopeCaption(s).length > 0 ? <CaptionParts parts={scopeCaption(s)} /> : undefined} hint="Tasks with a duration; milestones are counted separately." />
       <Card label="Milestones" value={String(s.milestones.total)} />
       <Card label="Assignees" value={String(assigneeCount(plan))} />

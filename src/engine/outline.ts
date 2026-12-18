@@ -1,5 +1,6 @@
 // Major tasks (SPEC §5.12): the outline the Levels describe, and each major task rolled up from its leaf tasks.
-import { isAfternoon, type Calendar } from './calendar';
+import { isAfternoon, type Calendar, type Slot } from './calendar';
+import { slotEndTime, slotStartTime } from './schedule';
 import { mean } from './scurve';
 import { taskStatus, taskVariance } from './status';
 import type { Change, ISODate, Task, TaskCalc, TaskResult } from './types';
@@ -74,6 +75,7 @@ export function rollUp(
   all: readonly { r: TaskResult; calc: TaskCalc }[],
   statusDate: ISODate,
   cal: Calendar,
+  statusSlot: Slot = cal.endOfDay(cal.slotOf(statusDate)),
 ): TaskResult {
   const active = all.filter((l) => l.r.status !== 'Cancelled');
   const cancelled = active.length === 0;
@@ -98,7 +100,13 @@ export function rollUp(
   let actualDuration: number | undefined;
   if (actualStart !== undefined) {
     if (milestonesOnly) actualDuration = 0;
-    else if (actualFinish !== undefined) actualDuration = Math.max(1, cal.countWorkdays(actualStart, actualFinish));
+    else if (cal.time.unit === 'Hours') {
+      // An hours plan (§5.14): working hours from the first actual start to the last finish, or the status time.
+      const as = Math.min(...leaves.flatMap((l) => (l.calc.as === undefined ? [] : [l.calc.as])));
+      const af = done ? Math.max(...leaves.map((l) => l.calc.af!)) : undefined;
+      if (af !== undefined) actualDuration = Math.max(1, cal.countSlots(as, af));
+      else if (as <= statusSlot) actualDuration = Math.max(1, cal.countSlots(as, statusSlot));
+    } else if (actualFinish !== undefined) actualDuration = Math.max(1, cal.countWorkdays(actualStart, actualFinish));
     else if (actualStart <= statusDate) actualDuration = Math.max(1, cal.countWorkdays(actualStart, statusDate));
   }
   const variance = taskVariance(pf, ff, done, cal);
@@ -109,9 +117,11 @@ export function rollUp(
     level,
     summary: { tasks: all.length, actualFinish },
     plannedStart,
-    plannedDuration: milestonesOnly && plannedStart === plannedFinish ? 0 : cal.countHalves(ps, pf) / 2,
+    plannedDuration: milestonesOnly && plannedStart === plannedFinish ? 0 : cal.amountOf(cal.countSlots(ps, pf)),
     plannedFinish,
-    ...halfFlags(ps, pf, fs, ff),
+    ...(cal.time.unit === 'Hours'
+      ? { plannedStartTime: slotStartTime(cal, ps), plannedFinishTime: slotEndTime(cal, pf), forecastStartTime: slotStartTime(cal, fs), forecastFinishTime: slotEndTime(cal, ff) }
+      : halfFlags(ps, pf, fs, ff)),
     progress: work.length > 0 ? Math.round(mean(work.map((l) => l.calc.progress))) : done ? 100 : 0,
     actualStart,
     actualDuration,

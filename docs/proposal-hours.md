@@ -1,6 +1,6 @@
 # Proposal: durations in hours
 
-Status: **draft for the owner to read — nothing here is built yet.** Once agreed, it moves into SPEC.md (§2, §4, §5, §7, §8, §9) and §17.
+Status: **approved by the owner (all five points) and built (2026-12-18).** The rules now live in SPEC.md (§2, §4.2–§4.8, §5.11, §5.14, §7.4–§7.9, §7.14, §8, §9.3, §11.1) and its decisions in §17. Where the build differs from this draft, SPEC.md wins; the differences are listed at the end.
 
 ## What was asked (2026-12-18)
 In Settings, choose whether durations are in days or in hours, because some projects need planning down to the hour; with hours, say how many hours a working day has.
@@ -55,3 +55,10 @@ About the size of the half-day change: the engine in hours instead of halves (wi
 3. In an hours plan, Actual Start/Finish and the status date take a time too — OK?
 4. Save shows the time in an hours plan's date columns (`dd-mmm-yy hh:mm`) where they have the template's date format — OK?
 5. The unit is changed only in Plan mode, converting durations and lags — OK?
+
+## Built differently from this draft
+- **Lags typed in days keep their `d`** (`3FS+1d` stays `3FS+1d`, one working day = Hours per Day hours) instead of being rewritten in hours: changing Hours per Day later keeps such a lag a day long, and a `d` can never silently become hours.
+- **Times are kept as Excel has them** (minutes after midnight); the engine places each in the working hour it falls in. A time inside an hour (10:30) is written back unchanged while its hour is the same; a time outside the working hours counts as the next working hour, like a start on a holiday.
+- **Milestones are one moment:** an hours plan's milestone shows and saves Start = Finish; a not-started one is forecast from the first working hour after the status time; a reached start milestone with a date but no time is at its day's start.
+- **The Hour zoom draws working hours only** (24 px each, the day's date on top); dragging snaps to hours there and to whole days at the other zooms.
+- **Excel:** a date without a time (an actual date typed as a date) keeps `dd-mmm-yy`, so Excel never shows a 00:00 the app doesn't use; a date column narrower than 16 is widened so the time shows instead of `#####`.

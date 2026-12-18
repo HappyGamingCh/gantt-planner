@@ -6,7 +6,8 @@ import { GRID_WIDTH, type ColumnKey } from '../../config';
 import type { Project } from '../../engine/types';
 import { finishSetByLink, type EditField } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
-import { formatDate, formatDays, formatVariance, plural } from '../common/format';
+import { dayEnd, formatTime as clock } from '../../engine/hours';
+import { formatDate, formatDays, formatVariance, plural, unitOf, withClock } from '../common/format';
 import { AssigneeChips, ProgressCell, ScopeChip, StatusChip } from './cells';
 import { OutlineSlot } from './outlineCells';
 
@@ -28,12 +29,20 @@ export interface Column {
   editValue?: (row: Row) => string;
   /** Calculated here: grey text, tooltip "Calculated", never editable. */
   calc?: (row: Row) => boolean;
+  /** A date column: in an hours plan it shows times too, and is wider (§7.7). */
+  dateTime?: true;
   render: (row: Row, info: Map<string, AssigneeInfo>) => ReactNode;
 }
 
 const label = (text: string) => () => text;
 const always = () => true;
-const date = (d: string | undefined) => (d ? formatDate(d) : '');
+/** A cell's date with an hours plan's time (§7.7): a start at its hour, a finish at the end of its last hour. */
+export const dateText = (row: Row, d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
+  !d ? '' : row.time ? withClock(formatDate(d), minutes ?? (kind === 'start' ? row.time.workStart : dayEnd(row.time))) : formatDate(d);
+
+/** A date editor's value: `2026-11-02`, or an hours plan's `2026-11-02T13:00` (the end of a day at midnight: 23:59). */
+const dateValue = (row: Row, d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
+  !d ? '' : row.time ? `${d}T${clock(Math.min(23 * 60 + 59, minutes ?? (kind === 'start' ? row.time.workStart : dayEnd(row.time))))}` : d;
 
 const ASSIGNED_W = 116;
 /** The Assigned cell's padding, left + right (Grid.css `.cell-chips`: 6 px a side, so two tags such as ACME + NDT fit). */
@@ -103,7 +112,7 @@ const CATALOG: Column[] = [
     field: 'plannedDuration',
     editor: 'number',
     editValue: ({ r }) => String(r.plannedDuration),
-    render: ({ r }) => formatDays(r.plannedDuration),
+    render: ({ r }) => formatDays(r.plannedDuration, unitOf(r)),
   },
   {
     key: 'start',
@@ -111,17 +120,18 @@ const CATALOG: Column[] = [
     width: 96,
     field: 'plannedStart',
     editor: 'date',
-    editValue: ({ r }) => r.plannedStart,
+    editValue: (row) => dateValue(row, row.r.plannedStart, row.r.plannedStartTime, 'start'),
     calc: ({ r }) => r.links.length > 0,
+    dateTime: true,
     // The cell's tooltip says why it can't be edited in this mode (Grid.tsx, readOnlyReason).
-    render: ({ r }) =>
-      r.links.length > 0 ? (
+    render: (row) =>
+      row.r.links.length > 0 ? (
         <span className="linked">
           <Link2 size={12} aria-hidden="true" />
-          {formatDate(r.plannedStart)}
+          {dateText(row, row.r.plannedStart, row.r.plannedStartTime, 'start')}
         </span>
       ) : (
-        formatDate(r.plannedStart)
+        dateText(row, row.r.plannedStart, row.r.plannedStartTime, 'start')
       ),
   },
   {
@@ -130,17 +140,18 @@ const CATALOG: Column[] = [
     width: 84,
     field: 'plannedFinish',
     editor: 'date',
-    editValue: ({ r }) => r.plannedFinish,
+    editValue: (row) => dateValue(row, row.r.plannedFinish, row.r.plannedFinishTime, 'finish'),
     calc: ({ r }) => finishSetByLink(r),
+    dateTime: true,
     // A finish an FF link sets shows the link icon, like a linked start (§7.7).
-    render: ({ r }) =>
-      finishSetByLink(r) ? (
+    render: (row) =>
+      finishSetByLink(row.r) ? (
         <span className="linked">
           <Link2 size={12} aria-hidden="true" />
-          {formatDate(r.plannedFinish)}
+          {dateText(row, row.r.plannedFinish, row.r.plannedFinishTime, 'finish')}
         </span>
       ) : (
-        formatDate(r.plannedFinish)
+        dateText(row, row.r.plannedFinish, row.r.plannedFinishTime, 'finish')
       ),
   },
   {
@@ -160,8 +171,9 @@ const CATALOG: Column[] = [
     width: 84,
     field: 'actualStart',
     editor: 'date',
-    editValue: ({ r }) => r.actualStart ?? '',
-    render: ({ r }) => date(r.actualStart),
+    editValue: (row) => dateValue(row, row.r.actualStart, row.r.actualStartTime, 'start'),
+    dateTime: true,
+    render: (row) => dateText(row, row.r.actualStart, row.r.actualStartTime, 'start'),
   },
   {
     key: 'actualFinish',
@@ -169,8 +181,9 @@ const CATALOG: Column[] = [
     width: 84,
     field: 'actualFinish',
     editor: 'date',
-    editValue: ({ task }) => task.actualFinish ?? '',
-    render: ({ task }) => date(task.actualFinish),
+    editValue: (row) => dateValue(row, row.task.actualFinish, row.r.actualFinishTime, 'finish'),
+    dateTime: true,
+    render: (row) => dateText(row, row.task.actualFinish, row.r.actualFinishTime, 'finish'),
   },
   {
     key: 'actualDuration',
@@ -178,16 +191,17 @@ const CATALOG: Column[] = [
     width: 72,
     align: 'right',
     calc: always,
-    render: ({ r }) => (r.actualDuration === undefined ? '' : formatDays(r.actualDuration)),
+    render: ({ r }) => (r.actualDuration === undefined ? '' : formatDays(r.actualDuration, unitOf(r))),
   },
   // A cancelled task has no forecast (§5.13): blank, as in the file.
-  { key: 'forecastStart', header: label('Forecast Start'), width: 84, calc: always, render: ({ r }) => (r.status === 'Cancelled' ? '' : formatDate(r.forecastStart)) },
+  { key: 'forecastStart', header: label('Forecast Start'), width: 84, calc: always, dateTime: true, render: (row) => (row.r.status === 'Cancelled' ? '' : dateText(row, row.r.forecastStart, row.r.forecastStartTime, 'start')) },
   {
     key: 'forecastFinish',
     header: label('Forecast Finish'),
     width: 84,
     calc: always,
-    render: ({ r }) => (r.status === 'Cancelled' ? '' : <span className={r.variance > 0 ? 'text-late' : undefined}>{formatDate(r.forecastFinish)}</span>),
+    dateTime: true,
+    render: (row) => (row.r.status === 'Cancelled' ? '' : <span className={row.r.variance > 0 ? 'text-late' : undefined}>{dateText(row, row.r.forecastFinish, row.r.forecastFinishTime, 'finish')}</span>),
   },
   {
     key: 'variance',
@@ -195,7 +209,7 @@ const CATALOG: Column[] = [
     width: 68,
     align: 'right',
     calc: always,
-    render: ({ r }) => <span className={r.variance > 0 ? 'text-late' : r.variance < 0 ? 'text-early' : 'text-muted'}>{formatVariance(r.variance)}</span>,
+    render: ({ r }) => <span className={r.variance > 0 ? 'text-late' : r.variance < 0 ? 'text-early' : 'text-muted'}>{formatVariance(r.variance, unitOf(r))}</span>,
   },
   { key: 'status', header: label('Status'), width: 100, calc: always, render: ({ r }) => <StatusChip status={r.status} /> },
   {
@@ -236,9 +250,14 @@ export const isCalcCell = (row: Row, c: Column): boolean => (row.r.summary !== u
 export const OPTIONAL = CATALOG.filter((c) => c.key !== 'id' && c.key !== 'task');
 
 /** ID, Task and the chosen columns, in catalog order. */
-export function visibleColumns(shown: readonly ColumnKey[]): Column[] {
-  return CATALOG.filter((c) => c.key === 'id' || c.key === 'task' || shown.includes(c.key));
+/** `hours`: an hours plan's date columns are wider, for the time (§7.7). */
+export function visibleColumns(shown: readonly ColumnKey[], hours = false): Column[] {
+  const columns = CATALOG.filter((c) => c.key === 'id' || c.key === 'task' || shown.includes(c.key));
+  return hours ? columns.map((c) => (c.dateTime ? { ...c, width: c.width + DATE_TIME_EXTRA } : c)) : columns;
 }
+
+/** Width a time adds to a date column (` 13:00` at 13 px). */
+export const DATE_TIME_EXTRA = 36;
 
 /** ID and Task stay in view when the grid scrolls sideways. */
 export const STICKY_COLUMNS = 2;

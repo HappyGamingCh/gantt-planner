@@ -13,9 +13,11 @@ import { Menu } from '../common/Menu';
 import { Popover } from '../common/Popover';
 import { Segmented } from '../common/Segmented';
 import { STATUS_LABEL } from '../common/status';
+import { hoursOf, zoomFor } from '../gantt/scale';
 import { OPTIONAL } from '../grid/columns';
 import './Toolbar.css';
 
+const HOUR_ZOOM: { value: Zoom; label: string } = { value: 'hour', label: 'Hour' }; // an hours plan's (§7.8)
 const ZOOMS: readonly { value: Zoom; label: string }[] = [
   { value: 'day', label: 'Day' },
   { value: 'week', label: 'Week' },
@@ -78,7 +80,7 @@ export function Toolbar({ plan }: { plan: Plan }) {
         <span className="toolbar-divider" aria-hidden="true" />
         <OutlineTools selected={selected} />
         <span className="toolbar-divider" aria-hidden="true" />
-        <Segmented label="Zoom" options={ZOOMS} value={zoom} onChange={setZoom} />
+        <Segmented label="Zoom" options={hoursOf(plan.project.time) ? [HOUR_ZOOM, ...ZOOMS] : ZOOMS} value={zoomFor(zoom, plan.project.time)} onChange={setZoom} />
         <span className="toolbar-spacer" />
         <SearchBox />
         <FilterButton plan={plan} />

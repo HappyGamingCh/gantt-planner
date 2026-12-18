@@ -3,6 +3,7 @@
 import { UNDO_LIMIT } from '../config';
 import { computePlan } from '../engine/compute';
 import type { Change, ComputeResult, Plan } from '../engine/types';
+import { samePlanned, withPlanned } from './places';
 import { useStore, type State } from './store';
 
 const { getState: get, setState: set } = useStore;
@@ -18,24 +19,10 @@ export function settle(plan: Plan): { plan: Plan; result: ComputeResult } {
   const tasks = plan.tasks.map((task) => {
     const r = byId.get(task.id);
     if (!r || (plan.project.mode === 'Track' && !task.isNewThisSession)) return task;
-    const same =
-      task.plannedStart === r.plannedStart &&
-      task.plannedDuration === r.plannedDuration &&
-      task.plannedFinish === r.plannedFinish &&
-      !!task.plannedStartPM === !!r.plannedStartPM &&
-      !!task.plannedFinishMidday === !!r.plannedFinishMidday;
-    if (same) return task;
+    if (samePlanned(task, r)) return task;
     changed = true;
-    // The half days too (§5.1), so Track mode keeps an afternoon start and a midday finish as they were planned.
-    const { plannedStartPM: _s, plannedFinishMidday: _f, ...rest } = task;
-    return {
-      ...rest,
-      plannedStart: r.plannedStart,
-      plannedDuration: r.plannedDuration,
-      plannedFinish: r.plannedFinish,
-      ...(r.plannedStartPM ? { plannedStartPM: true } : {}),
-      ...(r.plannedFinishMidday ? { plannedFinishMidday: true } : {}),
-    };
+    // The half days or times too (§5.1, §5.14), so Track mode keeps them as they were planned.
+    return withPlanned(task, r);
   });
   if (!changed) return { plan, result };
   const settled = { ...plan, tasks };

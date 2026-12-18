@@ -1,20 +1,20 @@
 // Engine entry point: full recompute from inputs (SPEC §3.3, §5.3).
-import { applyActualRules } from './actuals';
-import { createCalendar, endOfDayOf, isAfternoon, type Calendar } from './calendar';
+import { actualTimes, applyActualRules, statusSlotOf } from './actuals';
+import { createCalendar, DAYS_PLAN, type Calendar } from './calendar';
 import { computeTotalFloat } from './critical';
 import { computeForecast } from './forecast';
 import { makeIssue } from './issues';
 import { buildGraph } from './links';
 import { normalizeLevels, outlineOf, rollUp } from './outline';
 import { summarizeByAssignee, summarizeProject } from './progress';
-import { finishesMidday, schedulePlanned, startMilestones } from './schedule';
+import { placeFields, schedulePlanned, startMilestones } from './schedule';
 import { buildSCurve, plannedPct } from './scurve';
 import { taskStatus, taskVariance } from './status';
 import type { Change, ComputeResult, Issue, Plan, Project, Resource, Task, TaskCalc, TaskResult } from './types';
 
-/** The plan's calendar (§5.1): its working days of the week, less its holidays. */
+/** The plan's calendar (§5.1, §5.14): its working days of the week, less its holidays, and its unit and working hours. */
 export function planCalendar(plan: Pick<Plan, 'project' | 'holidays'>): Calendar {
-  return createCalendar(plan.holidays.map((h) => h.date), plan.project.workingDays);
+  return createCalendar(plan.holidays.map((h) => h.date), plan.project.workingDays, plan.project.time ?? DAYS_PLAN);
 }
 
 /** compute() for a whole plan, with its calendar (planCalendar). */
@@ -31,6 +31,9 @@ export function compute(
   const issues: Issue[] = [];
   const changes: Change[] = [];
   const sd = project.statusDate;
+  // The last slot done as of the status date: its end of day, or an hours plan's status time (§5.14).
+  const statusSlot = statusSlotOf(sd, project.statusTime, calendar);
+  const hours = calendar.time.unit === 'Hours';
 
   // §5.12: major tasks have no links or values of their own; the schedule is the leaf tasks', then rolled up.
   const levels = normalizeLevels(tasks, changes);
@@ -40,15 +43,15 @@ export function compute(
     if (outline.summaries.has(task.id) && task.predecessorsText.trim() !== '') issues.push(makeIssue('W_SUMMARY_PREDS', { id: task.id }));
   }
 
-  const graph = buildGraph(leaves, issues, changes, outline.summaries);
+  const graph = buildGraph(leaves, issues, changes, outline.summaries, hours ? calendar.perDay : undefined);
   // §5.13: a cancelled task keeps its place among the links but counts nowhere.
   const cancelled = new Set(leaves.filter((t) => t.scope === 'Cancelled').map((t) => t.id));
   const startMs = startMilestones(graph.order, graph.calcLinks);
   const planned = schedulePlanned(graph.order, graph.calcLinks, startMs, project, calendar, issues, changes);
   const actualIssues: Issue[] = []; // no warnings about a cancelled task's progress or actual dates
-  const actuals = applyActualRules(leaves, planned, sd, calendar, actualIssues, changes);
+  const actuals = applyActualRules(leaves, planned, sd, calendar, actualIssues, changes, statusSlot);
   issues.push(...actualIssues.filter((i) => i.taskId === undefined || !cancelled.has(i.taskId)));
-  const forecast = computeForecast(graph.order, graph.calcLinks, planned, actuals, sd, calendar, cancelled);
+  const forecast = computeForecast(graph.order, graph.calcLinks, planned, actuals, sd, calendar, cancelled, statusSlot);
   const floats = computeTotalFloat(graph.order, graph.calcLinks, planned, actuals, forecast, calendar, cancelled);
 
   const calcs: TaskCalc[] = [];
@@ -74,11 +77,13 @@ export function compute(
       forecastStart: fc.start,
       forecastFinish: fc.finish,
       status,
-      // A start milestone's finish is the start of its half: as an end, its day's (§5.4).
+      // A start milestone's finish is the start of its slot: as an end, its day's (§5.4).
       ps: plan.s,
-      pf: plan.startMs ? endOfDayOf(plan.f) : plan.f,
+      pf: plan.startMs ? calendar.endOfDay(plan.f) : plan.f,
       fs: fc.s,
-      ff: plan.startMs ? endOfDayOf(fc.f) : fc.f,
+      ff: plan.startMs ? calendar.endOfDay(fc.f) : fc.f,
+      as: act.startSlot,
+      af: act.finishSlot,
     };
     calcs.push(row);
     return {
@@ -87,22 +92,21 @@ export function compute(
       plannedStart: plan.start,
       plannedDuration: plan.duration,
       plannedFinish: plan.finish,
-      ...(isAfternoon(plan.s) ? { plannedStartPM: true } : {}),
-      ...(finishesMidday(plan.f, plan.startMs) ? { plannedFinishMidday: true } : {}),
+      ...placeFields(calendar, plan.s, plan.f, plan.startMs, 'planned', plan.duration === 0),
       progress: act.progress,
       actualStart: act.actualStart,
+      ...(hours ? actualTimes(task, act.actualStart, plan.duration === 0, plan.startMs, calendar.time) : {}),
       actualDuration: act.actualDuration,
       forecastStart: fc.start,
       forecastFinish: fc.finish,
-      ...(isAfternoon(fc.s) ? { forecastStartPM: true } : {}),
-      ...(finishesMidday(fc.f, plan.startMs) ? { forecastFinishMidday: true } : {}),
+      ...placeFields(calendar, fc.s, fc.f, plan.startMs, 'forecast', plan.duration === 0),
       variance,
       status,
       ...(task.scope ? { scope: task.scope } : {}),
       predecessorsText: graph.predecessorsText.get(task.id)!,
       links: graph.calcLinks.get(task.id)!,
       successorsText: graph.successorsText.get(task.id)!,
-      plannedPctAtSD: plannedPct(row, sd, calendar),
+      plannedPctAtSD: plannedPct(row, sd, calendar, hours ? statusSlot : undefined),
       totalFloat,
       critical: totalFloat !== undefined && totalFloat <= 0,
     };
@@ -117,16 +121,16 @@ export function compute(
     const leafIds = outline.leavesOf.get(task.id);
     if (!leafIds) return resultOf.get(task.id)!;
     const leafRows = leafIds.map((id) => ({ r: resultOf.get(id)!, calc: calcOf.get(id)! }));
-    return rollUp(task, levelOf.get(task.id)!, leafRows, sd, calendar);
+    return rollUp(task, levelOf.get(task.id)!, leafRows, sd, calendar, statusSlot);
   });
 
   reportNewResources(leaves, resources, issues, changes);
 
   return {
     tasks: results,
-    summary: summarizeProject(rows, project, calendar, scope),
-    byAssignee: summarizeByAssignee(rows, resources, sd, calendar),
-    sCurve: buildSCurve(rows, sd, calendar),
+    summary: summarizeProject(rows, project, calendar, scope, statusSlot),
+    byAssignee: summarizeByAssignee(rows, resources, sd, calendar, statusSlot),
+    sCurve: buildSCurve(rows, sd, calendar, statusSlot),
     issues,
     changes,
   };

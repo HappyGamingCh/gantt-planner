@@ -75,7 +75,7 @@ export const TASK_COLUMNS: readonly TaskColumn[] = [
   col('status', 'Status', 'text', 13, true),
   col('forecastStart', 'Forecast Start', 'date', 12, true),
   col('forecastFinish', 'Forecast Finish', 'date', 12, true),
-  col('variance', 'Variance (d)', 'number', 10, true, ['Variance']),
+  col('variance', 'Variance (d)', 'number', 10, true, ['Variance', 'Variance (h)']),
   col('critical', 'Critical', 'text', 10, true),
   col('remarks', 'Remarks', 'text', 40, false, ['Remark', 'Notes', 'Comment', 'Comments']),
   col('scope', 'Scope', 'text', 12, false, ['Scope Change']),

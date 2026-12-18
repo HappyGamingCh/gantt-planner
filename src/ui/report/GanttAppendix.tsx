@@ -6,7 +6,7 @@ import type { Plan } from '../../engine/types';
 import type { Row } from '../../store/selectors';
 import { MarkLabel, SummaryMark, TrackMark } from '../gantt/bars';
 import { rowDates } from '../gantt/Gantt';
-import { daysOff, fittedScale, ganttRange, gridColumns, showsHolidays, showsWeekends, weekendDays } from '../gantt/scale';
+import { daysOff, fittedScale, ganttRange, gridColumns, hoursOf, showsHolidays, showsWeekends, statusX, weekendDays } from '../gantt/scale';
 import { Timeline } from '../gantt/Timeline';
 import { TIMELINE_HEIGHT } from '../../config';
 import { APPENDIX_LEGEND_HEIGHT, AppendixLegend } from './AppendixLegend';
@@ -29,10 +29,10 @@ export function GanttAppendix({ plan, rows, band }: { plan: Plan; rows: Row[]; b
   if (rows.length === 0) return null;
   const sd = plan.project.statusDate;
   const range = ganttRange(rowDates(rows), sd, planCalendar(plan));
-  const scale = fittedScale(range.start, range.end, CHART, TRACK_LABEL_ROOM);
+  const scale = fittedScale(range.start, range.end, CHART, TRACK_LABEL_ROOM, hoursOf(plan.project.time));
   const holidays = showsHolidays(scale) ? daysOff(range.start, scale.days, plan.holidays, plan.project.workingDays) : [];
   const pages = Array.from({ length: Math.ceil(rows.length / PER_PAGE) }, (_, i) => rows.slice(i * PER_PAGE, (i + 1) * PER_PAGE));
-  const sdX = scale.x(sd) + scale.px;
+  const sdX = statusX(scale, sd, plan.project.statusTime);
   const { weeks, days } = gridColumns(scale);
   const vlines = (list: number[], height: number) => list.map((i) => `M${i * scale.px + 0.5},0V${height}`).join('');
   const weekends = showsWeekends(scale) ? weekendDays(scale, plan.project.workingDays) : [];
@@ -56,7 +56,7 @@ export function GanttAppendix({ plan, rows, band }: { plan: Plan; rows: Row[]; b
               ))}
             </div>
             <div className="appendix-chart">
-              <Timeline scale={scale} width={CHART} holidays={holidays} workingDays={plan.project.workingDays} statusDate={sd} />
+              <Timeline scale={scale} width={CHART} holidays={holidays} workingDays={plan.project.workingDays} statusDate={sd} statusTime={plan.project.statusTime} />
               <svg className="gantt-chart gantt-track" width={CHART} height={chunk.length * ROW} aria-hidden="true">
                 <g className="weekends">
                   {weekends.map((d) => (

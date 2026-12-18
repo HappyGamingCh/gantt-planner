@@ -24,9 +24,11 @@ export const RESOURCE_PALETTE = [
   '#475569',
 ] as const;
 
-/** Gantt zoom (SPEC §7.8): pixels per day; Fit picks a scale between Month and Day. */
-export type Zoom = 'day' | 'week' | 'month' | 'fit';
+/** Gantt zoom (SPEC §7.8): pixels per day; Fit picks a scale between Month and Day. Hour: an hours plan's (§5.14). */
+export type Zoom = 'hour' | 'day' | 'week' | 'month' | 'fit';
 export const PX_PER_DAY = { day: 32, week: 12, month: 4 } as const;
+/** The Hour zoom: pixels per working hour (a day is Hours per Day of them). */
+export const PX_PER_HOUR = 24;
 
 /** Row density (SPEC §7.6): grid and Gantt rows share the height, in px. */
 export type Density = 'compact' | 'default' | 'comfortable';

@@ -3,11 +3,14 @@
 import { Diamond, Flag } from 'lucide-react';
 import type { ISODate } from '../../engine/types';
 import type { Row } from '../../store/selectors';
-import { formatDate, formatDateLong, formatVariance, plural } from '../common/format';
+import { dateAt, formatDateLong, formatVariance, plural, unitOf, withClock } from '../common/format';
 import { STATUS_LABEL } from '../common/status';
 import { isMilestone, lateSummary, lateTasks, lookAhead, milestones } from './reportData';
 
-const variance = (v: number) => <span className={v > 0 ? 'text-late' : v < 0 ? 'text-early' : 'text-muted'}>{formatVariance(v)}</span>;
+/** A row's variance, in hours in an hours plan (§5.14). */
+const variance = ({ r }: Row) => <span className={r.variance > 0 ? 'text-late' : r.variance < 0 ? 'text-early' : 'text-muted'}>{formatVariance(r.variance, unitOf(r))}</span>;
+/** A milestone's actual or forecast finish, with its time in an hours plan. */
+const reached = ({ task, r }: Row) => (task.actualFinish !== undefined ? withClock(formatDateLong(task.actualFinish), r.actualFinishTime) : dateAt(r, 'forecast', 'finish', formatDateLong));
 /** A milestone isn't counted in progress: "—" rather than a stalled-looking 0%. */
 const progress = (row: Row) => (isMilestone(row) ? '—' : `${row.r.progress}%`);
 const statusCell = ({ r }: Row) => <td className={r.status === 'Late' ? 'nowrap text-late' : 'nowrap'}>{STATUS_LABEL[r.status]}</td>;
@@ -49,9 +52,9 @@ export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: R
                     {row.task.name}
                   </td>
                   <td>{row.task.assigned.join(', ')}</td>
-                  <td className="date">{formatDateLong(row.r.plannedFinish)}</td>
-                  <td className="date">{formatDateLong(row.r.forecastFinish)}</td>
-                  <td className="num">{variance(row.r.variance)}</td>
+                  <td className="date">{dateAt(row.r, 'planned', 'finish', formatDateLong)}</td>
+                  <td className="date">{dateAt(row.r, 'forecast', 'finish', formatDateLong)}</td>
+                  <td className="num">{variance(row)}</td>
                   <td className="num">{progress(row)}</td>
                   <td className="remarks">{row.task.remarks}</td>
                 </tr>
@@ -86,9 +89,9 @@ export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: R
                 <td>
                   #{row.task.id} {row.task.name}
                 </td>
-                <td className="date">{formatDateLong(row.r.plannedFinish)}</td>
-                <td className="date">{formatDateLong(row.task.actualFinish ?? row.r.forecastFinish)}</td>
-                <td className="num">{variance(row.r.variance)}</td>
+                <td className="date">{dateAt(row.r, 'planned', 'finish', formatDateLong)}</td>
+                <td className="date">{reached(row)}</td>
+                <td className="num">{variance(row)}</td>
                 {statusCell(row)}
               </tr>
             ))}
@@ -121,8 +124,8 @@ export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: R
                   {row.task.name}
                 </td>
                 <td>{row.task.assigned.join(', ')}</td>
-                <td className="date">{formatDateLong(row.r.forecastStart)}</td>
-                <td className="date">{formatDateLong(row.r.forecastFinish)}</td>
+                <td className="date">{dateAt(row.r, 'forecast', 'start', formatDateLong)}</td>
+                <td className="date">{dateAt(row.r, 'forecast', 'finish', formatDateLong)}</td>
                 <td className="num">{progress(row)}</td>
                 {statusCell(row)}
               </tr>
@@ -155,8 +158,8 @@ export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: R
                     {row.task.name}
                   </td>
                   <td className="nowrap">{row.r.scope}</td>
-                  <td className="date">{formatDate(row.r.plannedStart)}</td>
-                  <td className="date">{formatDate(row.r.plannedFinish)}</td>
+                  <td className="date">{dateAt(row.r, 'planned', 'start')}</td>
+                  <td className="date">{dateAt(row.r, 'planned', 'finish')}</td>
                   <td className="num">{progress(row)}</td>
                   <td className="remarks">{row.task.remarks}</td>
                 </tr>

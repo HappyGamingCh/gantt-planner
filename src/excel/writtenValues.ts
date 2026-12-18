@@ -1,8 +1,8 @@
 // What Save writes in each known Tasks column (SPEC §4.8), and which text it keeps as the file has it. Shared by the
 // writer, the load report (calculated Changes) and the Problems list.
-import { withHalf } from '../engine/schedule';
+import { withHalf, withTime } from '../engine/schedule';
 import type { Change, ComputeResult, Task, TaskResult } from '../engine/types';
-import { cellText, isFormula, isNoon, parseDate, parseDuration, parseNumber } from './cells';
+import { cellText, isFormula, isNoon, parseDate, parseDuration, parseNumber, timeOf } from './cells';
 import type { CellValue } from './exceljs';
 import type { SourceRow, TasksLayout } from './readTasks';
 import { COLUMN_OF, type TaskColumn, type TaskField } from './schema';
@@ -10,10 +10,13 @@ import { parseScope } from './scope';
 
 /**
  * The value the app writes for a known column; ISO strings for date columns (with ` afternoon` / ` midday` for a half
- * day, written as 12:00, §4.8), undefined for blank.
+ * day, written as 12:00, §4.8; an hours plan's with their time, `2026-11-02 15:00`, §5.14), undefined for blank.
  */
 export function writtenValue(task: Task, r: TaskResult, field: TaskField): string | number | undefined {
   switch (field) {
+    case 'actualStart':
+      // A milestone's Actual Start filled from its Actual Finish takes that time too (§5.5).
+      return r.actualStart === undefined ? undefined : withTime(r.actualStart, r.actualStart === task.actualStart ? task.actualStartTime : task.actualFinishTime);
     case 'id':
       return task.id;
     case 'level':
@@ -23,7 +26,7 @@ export function writtenValue(task: Task, r: TaskResult, field: TaskField): strin
     case 'assigned':
       return task.assigned.join(', ');
     case 'actualFinish':
-      return r.summary ? r.summary.actualFinish : task.actualFinish;
+      return r.summary ? r.summary.actualFinish : task.actualFinish === undefined ? undefined : withTime(task.actualFinish, task.actualFinishTime);
     case 'remarks':
       return task.remarks;
     case 'scope':
@@ -33,22 +36,20 @@ export function writtenValue(task: Task, r: TaskResult, field: TaskField): strin
   }
 }
 
-function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | 'name' | 'assigned' | 'actualFinish' | 'remarks' | 'scope'>) {
+function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | 'name' | 'assigned' | 'actualStart' | 'actualFinish' | 'remarks' | 'scope'>) {
   // A cancelled task has no forecast, variance or critical flag in the file (§4.8, §5.13).
   const cancelled = r.status === 'Cancelled';
   switch (field) {
     case 'predecessors':
       return r.predecessorsText;
     case 'plannedStart':
-      return withHalf(r.plannedStart, r.plannedStartPM, 'afternoon');
+      return r.plannedStartTime !== undefined ? withTime(r.plannedStart, r.plannedStartTime) : withHalf(r.plannedStart, r.plannedStartPM, 'afternoon');
     case 'plannedDuration':
       return r.plannedDuration;
     case 'plannedFinish':
-      return withHalf(r.plannedFinish, r.plannedFinishMidday, 'midday');
+      return r.plannedFinishTime !== undefined ? withTime(r.plannedFinish, r.plannedFinishTime) : withHalf(r.plannedFinish, r.plannedFinishMidday, 'midday');
     case 'progress':
       return r.progress;
-    case 'actualStart':
-      return r.actualStart;
     case 'actualDuration':
       return r.actualDuration;
     case 'successors':
@@ -56,9 +57,9 @@ function resultValue(r: TaskResult, field: Exclude<TaskField, 'id' | 'level' | '
     case 'status':
       return r.status;
     case 'forecastStart':
-      return cancelled ? undefined : withHalf(r.forecastStart, r.forecastStartPM, 'afternoon');
+      return cancelled ? undefined : r.forecastStartTime !== undefined ? withTime(r.forecastStart, r.forecastStartTime) : withHalf(r.forecastStart, r.forecastStartPM, 'afternoon');
     case 'forecastFinish':
-      return cancelled ? undefined : withHalf(r.forecastFinish, r.forecastFinishMidday, 'midday');
+      return cancelled ? undefined : r.forecastFinishTime !== undefined ? withTime(r.forecastFinish, r.forecastFinishTime) : withHalf(r.forecastFinish, r.forecastFinishMidday, 'midday');
     case 'variance':
       return cancelled ? undefined : r.variance;
     case 'critical':
@@ -75,6 +76,7 @@ const CALCULATED_ONLY = ['actualDuration', 'successors', 'status', 'forecastStar
 /** Changes for calculated-only columns: what the file says now vs what Save will write. */
 export function calculatedChanges(tasks: readonly Task[], layout: TasksLayout, result: ComputeResult): Change[] {
   const changes: Change[] = [];
+  const hours = result.tasks.some((r) => r.plannedStartTime !== undefined); // an hours plan writes times (§5.14)
   const sources = new Map(tasks.map((t) => [t.id, t.source as SourceRow | undefined]));
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
   for (const r of result.tasks) {
@@ -85,7 +87,7 @@ export function calculatedChanges(tasks: readonly Task[], layout: TasksLayout, r
     for (const field of fields) {
       const column = COLUMN_OF[field];
       const c = layout.columns.get(field);
-      const from = comparable(c === undefined ? null : (source?.values[c] ?? null), column);
+      const from = comparable(c === undefined ? null : (source?.values[c] ?? null), column, hours);
       const value = task ? writtenValue(task, r, field) : undefined;
       const to = value === '' ? undefined : value;
       if (from !== to) {
@@ -104,12 +106,13 @@ const HALF_WORD: Partial<Record<TaskField, 'afternoon' | 'midday'>> = {
   forecastFinish: 'midday',
 };
 
-function comparable(value: CellValue, column: TaskColumn): string | number | undefined {
+function comparable(value: CellValue, column: TaskColumn, hours = false): string | number | undefined {
   const text = cellText(value).trim();
   if (text === '') return undefined;
   if (column.kind === 'date') {
     const date = parseDate(value).value;
     const word = HALF_WORD[column.field];
+    if (date !== undefined && hours) return withTime(date, timeOf(value));
     return date === undefined ? text : word ? withHalf(date, isNoon(value), word) : date;
   }
   if (column.kind === 'number') return parseNumber(value).value ?? text;

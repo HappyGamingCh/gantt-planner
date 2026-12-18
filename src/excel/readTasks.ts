@@ -3,8 +3,8 @@
 import { MAX_ID } from '../config';
 import { makeIssue } from '../engine/issues';
 import { normalizeLevels, outlineOf } from '../engine/outline';
-import type { Change, Issue, Task } from '../engine/types';
-import { cellText, cleanName, isBlank, isFormula, isNoon, isPercentFormat, parseDate, parseDuration, parseNumber, plainValue, tidyLines } from './cells';
+import type { Change, Issue, Task, TimeSettings } from '../engine/types';
+import { cellText, cleanName, isBlank, isFormula, isNoon, isPercentFormat, parseDate, parseDuration, parseNumber, plainValue, tidyLines, timeOf } from './cells';
 import type { CellNote, CellValue, Row, Style, Worksheet } from './exceljs';
 import { BUDDHIST_ERA, formulaIssue, predecessorsNotText, quotedList, taskHeaderHint } from './readMessages';
 import { COLUMN_OF, TASK_COLUMNS, readTasksHeader, type TaskField, type TasksHeader } from './schema';
@@ -49,11 +49,13 @@ const BAD_ID = `Not a whole number from 1 to ${MAX_ID.toLocaleString('en-US')}`;
 /** Name of a task read from a row without one (`W_UNTITLED`). */
 export const UNTITLED = '(Untitled)';
 
+/** `hours`: an hours plan's working hours (§5.14), whose dates carry times and durations are hours. */
 export function readTasks(
   ws: Worksheet | undefined,
   date1904: boolean,
   issues: Issue[],
   changes: Change[],
+  hours?: TimeSettings,
 ): { tasks: Task[]; layout: TasksLayout } {
   const layout = emptyLayout();
   if (!ws) return { tasks: [], layout };
@@ -128,7 +130,7 @@ export function readTasks(
     }
     seen.add(id);
     idByRow.set(n, id);
-    tasks.push(readTask(id, n, source, header, issues, changes, { date1904, untitledWarning: !noName }));
+    tasks.push(readTask(id, n, source, header, issues, changes, { date1904, untitledWarning: !noName, hours }));
   }
   layout.firstRow = rows[0]?.source;
   if (formulaRows.size > 0) issues.push(formulaIssue(ws, formulaRows, idByRow));
@@ -161,9 +163,11 @@ function readTask(
   header: TasksHeader,
   issues: Issue[],
   changes: Change[],
-  options: { date1904: boolean; untitledWarning: boolean },
+  options: { date1904: boolean; untitledWarning: boolean; hours?: TimeSettings },
 ): Task {
-  const { date1904 } = options;
+  const { date1904, hours } = options;
+  /** An hours plan's time of day in a date cell (§4.7, §5.14); none in a days plan. */
+  const timeIn = (field: TaskField, date: string | undefined) => (hours && date !== undefined ? timeOf(valueOf(field)) : undefined);
   const valueOf = (field: TaskField): CellValue => {
     const c = header.known.get(field);
     return c === undefined ? null : (source.values[c] ?? null);
@@ -225,21 +229,25 @@ function readTask(
   // Dates and numbers in column order, so issues read left to right. The time 12:00 in a planned date is a half day
   // (§4.7): a start in the afternoon, a finish at midday; any other time keeps the date's meaning.
   const plannedStart = date('plannedStart');
-  const plannedStartPM = plannedStart !== undefined && isNoon(valueOf('plannedStart'));
-  const duration = parseDuration(valueOf('plannedDuration'), date1904);
+  const plannedStartPM = !hours && plannedStart !== undefined && isNoon(valueOf('plannedStart'));
+  const plannedStartTime = timeIn('plannedStart', plannedStart);
+  const duration = parseDuration(valueOf('plannedDuration'), date1904, hours?.hoursPerDay);
   let plannedDuration: number | undefined;
   if (duration.bad) bad('W_BAD_NUMBER', 'plannedDuration');
   else if (duration.value !== undefined) {
-    plannedDuration = Math.round(duration.value * 2) / 2; // working days in steps of half a day
+    // Working days in steps of half a day, or an hours plan's whole hours (§4.7, §5.14).
+    plannedDuration = hours ? Math.round(duration.value) : Math.round(duration.value * 2) / 2;
+    const step = hours ? 'a whole hour' : 'half a day';
     const rounded = plannedDuration !== duration.value;
     if (duration.unitRemoved) {
-      const reason = rounded ? 'Unit removed, rounded to half a day' : 'Unit removed';
+      const reason = rounded ? `Unit removed, rounded to ${step}` : 'Unit removed';
       change('plannedDuration', text('plannedDuration').trim(), plannedDuration, 'corrected', reason);
-    } else if (rounded) change('plannedDuration', duration.value, plannedDuration, 'corrected', 'Rounded to half a day');
+    } else if (rounded) change('plannedDuration', duration.value, plannedDuration, 'corrected', `Rounded to ${step}`);
   }
 
   const plannedFinish = date('plannedFinish');
-  const plannedFinishMidday = plannedFinish !== undefined && isNoon(valueOf('plannedFinish'));
+  const plannedFinishMidday = !hours && plannedFinish !== undefined && isNoon(valueOf('plannedFinish'));
+  const plannedFinishTime = timeIn('plannedFinish', plannedFinish);
 
   // Progress: a %-formatted fraction means percent (0.5 → 50); blank → 0. Rounding and clamping are the engine's (§5.5).
   const progressValue = valueOf('progress');
@@ -255,6 +263,8 @@ function readTask(
 
   const actualStart = date('actualStart');
   const actualFinish = date('actualFinish');
+  const actualStartTime = timeIn('actualStart', actualStart);
+  const actualFinishTime = timeIn('actualFinish', actualFinish);
 
   // Scope (§4.7, §5.13): another word for Cancelled or Addition is rewritten; other text stays as typed (§4.8).
   const scopeText = text('scope').trim();
@@ -291,6 +301,10 @@ function readTask(
     source,
     ...(levelValue.value !== undefined ? { level: levelValue.value } : {}),
     ...(scope !== undefined && scope !== 'bad' ? { scope } : {}),
+    ...(plannedStartTime !== undefined ? { plannedStartTime } : {}),
+    ...(plannedFinishTime !== undefined ? { plannedFinishTime } : {}),
+    ...(actualStartTime !== undefined ? { actualStartTime } : {}),
+    ...(actualFinishTime !== undefined ? { actualFinishTime } : {}),
     ...(unparsed.length > 0 ? { unparsed } : {}),
   };
 }
