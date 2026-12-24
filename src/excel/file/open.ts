@@ -172,7 +172,7 @@ export function remember({ sheets, formats }: OpenedFile, wb: Workbook): void {
         if (cell.format > 0 || Object.keys(read.style).length === 0) formats.add(read.style, cell.format);
       }
     }
-    for (let c = 1; c <= ws.columnCount; c++) {
+    for (let c = 1, count = ws.columnCount; c <= count; c++) {
       const { width, style } = ws.getColumn(c);
       formats.add(style, sheet.plan.formatAt(undefined, c));
       sheet.widths[c] = width;

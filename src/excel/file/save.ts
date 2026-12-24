@@ -215,14 +215,18 @@ function columnsXml({ ws, opened, made, rows, moves }: PlanSheet, cols: string, 
   const tags = elements(cols).map((e) => closed(e.tag));
   const madeTags = elements(made.parts.get('cols')?.inner ?? '').map((e) => e.tag);
   const headed = new Set(rows.find((row) => row.n === 1)?.cells.flatMap((cell) => (cell.empty ? [] : [cell.column])));
-  for (let c = 1; c <= ws.columnCount; c++) {
+  // A cell with only a colour in the last column makes 16,384 of them, nearly all as they were.
+  for (let c = 1, count = ws.columnCount; c <= count; c++) {
     const { width, style } = ws.getColumn(c);
     const { format, changed } = tables.formats.origin(style);
+    const isSame = width === opened.widths[c] && changed.length === 0;
+    const isAdded = c > moves.was.used && headed.has(c);
+    if (isSame && !isAdded) continue;
     const at = covering(tags, c);
     const old = tags[at] ?? '<col/>';
     // The user may have hidden the unused columns right of the list. Those that the app has added there are no more among them.
-    const shown = c > moves.was.used && headed.has(c) ? withAttributes(old, { hidden: undefined, outlineLevel: undefined }) : old;
-    if (width === opened.widths[c] && changed.length === 0 && shown === old) continue;
+    const shown = isAdded ? withAttributes(old, { hidden: undefined, outlineLevel: undefined }) : old;
+    if (isSame && shown === old) continue;
     const { min, max } = attributes(old);
     const index = tables.styles.format(format, changed, tables.madeStyles, Number(attributes(madeTags[covering(madeTags, c)] ?? '').style ?? 0));
     const own = withAttributes(shown, { min: c, max: c, width: width || ws.properties.defaultColWidth || 9.140625, customWidth: 1, style: index || undefined });
