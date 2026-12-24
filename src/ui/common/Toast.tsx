@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { dismissToast, useStore, type Toast } from '../../store/store';
 import { restoreFocus } from './focus';
 
-/** How long a toast stays (SPEC §7.11); the time starts again when the pointer or focus leaves it. */
-export const TOAST_MS = 4000;
+/**
+ * How long a toast stays (SPEC §7.11): 4 s, and longer for one that takes longer to read (a paste says what it changed),
+ * at most 12 s. The time starts again when the pointer or focus leaves it.
+ */
+export const toastMs = (message: string): number => Math.min(12_000, 4000 + 50 * Math.max(0, message.length - 60));
 
 /**
  * What keeps a toast up, by toast id: the pointer on it, focus in it. Each is let go on its own, so a pointer passing
@@ -17,7 +20,7 @@ export interface ToastHolds {
 export const toastHeld = (holds: ToastHolds, id: number): boolean => holds.hover === id || holds.focus === id;
 
 /**
- * Shows the current toast for 4 s (SPEC §7.11), longer while it is hovered or focused, so Undo or Review can't vanish
+ * Shows the current toast (SPEC §7.11), longer while it is hovered or focused, so Undo or Review can't vanish
  * under the cursor; Esc on it dismisses it. The polite live region is always on the page and the toast is keyed by
  * id, so screen readers announce every message, the same one twice included.
  */
@@ -27,7 +30,7 @@ export function ToastHost() {
   const held = toast !== null && toastHeld(holds, toast.id); // tied to this toast: it can't stay stuck when the toast goes
   useEffect(() => {
     if (!toast || held) return;
-    const timer = setTimeout(dismissToast, TOAST_MS);
+    const timer = setTimeout(dismissToast, toastMs(toast.message));
     return () => clearTimeout(timer);
   }, [toast, held]);
   return (

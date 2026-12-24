@@ -60,6 +60,17 @@ describe('preferences — SPEC §7.13', () => {
     expect(loadPrefs().gridWidth).toEqual({ Plan: null, Track: null });
   });
 
+  it('keep the Task column’s width (§7.7), 200–800 px in both modes; null is the least', () => {
+    const saved = (taskWidth: unknown) => {
+      stubStorage({ 'gantt-planner:prefs': JSON.stringify({ taskWidth }) });
+      return loadPrefs().taskWidth;
+    };
+    expect([saved(undefined), saved(null), saved('wide'), saved(347), saved(347.6), saved(90), saved(4000)]).toEqual([null, null, null, 347, 348, 200, 800]);
+    stubStorage();
+    savePrefs({ ...DEFAULT_PREFS, taskWidth: 347 });
+    expect(loadPrefs().taskWidth).toBe(347);
+  });
+
   it('move an older single grid width to both modes; the old default 560 becomes "fit the columns"', () => {
     stubStorage({ 'gantt-planner:prefs': JSON.stringify({ gridWidth: 560 }) });
     expect(loadPrefs().gridWidth).toEqual({ Plan: null, Track: null });

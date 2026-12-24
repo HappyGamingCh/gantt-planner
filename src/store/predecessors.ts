@@ -81,3 +81,17 @@ export function dependents(tasks: readonly Task[], id: number, hoursPerDay?: num
 export function wouldCycle(tasks: readonly Task[], pred: number, succ: number, hoursPerDay?: number): boolean {
   return pred === succ || dependents(tasks, succ, hoursPerDay).has(pred);
 }
+
+/** The first problem in predecessor text for a task, or null: shown while typing (§7.7); a paste skips such a value (§7.15). */
+export function predecessorProblem(text: string, task: Task, tasks: readonly Task[], summaries: readonly number[], hoursPerDay?: number): string | null {
+  const ids = new Set(tasks.map((t) => t.id));
+  for (const token of parsePredecessors(text, hoursPerDay)) {
+    if (token.error === 'unsupported') return `“${token.raw}”: SF links are not supported yet`;
+    if (!token.link) return `“${token.raw}” is not valid notation — e.g. 3, 3SS, 3FF, 3+2`;
+    if (token.link.predId === task.id) return 'A task cannot depend on itself';
+    if (!ids.has(token.link.predId)) return `Task ${token.link.predId} does not exist`;
+    if (summaries.includes(token.link.predId)) return `${token.link.predId} is a major task — link a task inside it`;
+    if (wouldCycle(tasks, token.link.predId, task.id, hoursPerDay)) return `Task ${token.link.predId} already depends on this task`;
+  }
+  return null;
+}

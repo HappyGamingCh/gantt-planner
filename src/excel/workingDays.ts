@@ -20,7 +20,8 @@ const NAMES: readonly (readonly string[])[] = [
 const WEEKDAY_OF = new Map(NAMES.flatMap((names, day) => names.map((name) => [name, day] as const)));
 const ALL = /^(all|all days|every ?day|everyday|ทุกวัน)$/;
 
-const weekday = (word: string): number | undefined => WEEKDAY_OF.get(word.replace(/^วัน/, ''));
+/** The weekday a name says (0 = Sunday), in lower case without dots; Thai with or without วัน. */
+export const weekdayNamed = (word: string): number | undefined => WEEKDAY_OF.get(word.replace(/^วัน/, ''));
 
 /**
  * The weekdays a non-blank Working Days text names, ascending, or null when it isn't a list of days (§4.7): names
@@ -40,8 +41,8 @@ export function parseWorkingDays(text: string): number[] | null {
   for (const token of tokens) {
     const ends = token.split('-');
     if (ends.length > 2) return null;
-    const first = weekday(ends[0]!);
-    const last = weekday(ends.at(-1)!);
+    const first = weekdayNamed(ends[0]!);
+    const last = weekdayNamed(ends.at(-1)!);
     if (first === undefined || last === undefined) return null;
     for (let d = first; ; d = (d + 1) % 7) {
       days.add(d);

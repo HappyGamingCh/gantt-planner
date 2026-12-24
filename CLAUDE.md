@@ -36,10 +36,10 @@ Vite · React 18 · TypeScript (strict, no `any`) · vite-plugin-singlefile · e
 ```
 src/engine/   pure scheduling logic: calendar, links, schedule, actuals, forecast,
               status, progress, scurve, critical, issues, compute (entry point)
-src/excel/    schema (headers + aliases), read, write, template, readme text
+src/excel/    schema (headers + aliases), read, write, template, readme text, reading copied cells
 src/io/       File System Access API + fallback, recent file (IndexedDB), download
-src/store/    zustand store, undo (snapshots), selectors
-src/ui/       header, kpi, toolbar, grid, gantt, drawer, issues, report, empty, common
+src/store/    zustand store, undo (snapshots), selectors, edits, paste
+src/ui/       header, kpi, toolbar, grid, gantt, drawer, issues, report, print, paste, settings, empty, common
 src/sample/   sampleData.ts (shared by "Try sample" and scripts/make-sample.ts)
 src/config.ts thresholds and constants (schedule-state bands, palette, zoom scales)
 ```

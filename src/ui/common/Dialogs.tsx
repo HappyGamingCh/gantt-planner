@@ -1,9 +1,10 @@
-// Dialogs (SPEC §3.5, §6, §7.10, §7.11, §7.14, §8): file conflicts and errors, unsaved changes, the Plan-mode
-// confirm, New plan, Settings, the confirmations of delete and renumber, and help.
+// Dialogs (SPEC §3.5, §6, §7.10, §7.11, §7.14, §7.15, §8): file conflicts and errors, unsaved changes, the Plan-mode
+// confirm, New plan, Settings, Paste tasks, the confirmations of delete and renumber, and help.
 import { confirmPlanMode, deleteTasks, renumber } from '../../store/edit';
 import { discardChanges, downloadMyData, reload, save, saveAnyway, saveAs } from '../../store/files';
 import { closeDialog, useStore } from '../../store/store';
 import { NewPlanDialog } from '../empty/NewPlanDialog';
+import { PasteDialog } from '../paste/PasteDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { Dialog } from './Dialog';
 import { AboutDialog, ShortcutsDialog } from './HelpDialogs';
@@ -113,6 +114,8 @@ export function Dialogs() {
       return <NewPlanDialog />;
     case 'projectSettings':
       return plan ? <SettingsDialog plan={plan} tab={dialog.tab} /> : null;
+    case 'paste':
+      return plan ? <PasteDialog plan={plan} rows={dialog.rows} /> : null;
     case 'delete': {
       const what = dialog.ids.length === 1 ? 'this task' : 'the selected tasks';
       const who = dialog.dependents === 1 ? '1 task depends' : `${dialog.dependents} tasks depend`;

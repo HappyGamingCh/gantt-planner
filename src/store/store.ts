@@ -7,9 +7,9 @@ import type { ISODate } from '../engine/types';
 import { canSaveInPlace } from '../io/fileAccess';
 import { loadPrefs, savePrefs } from './prefs';
 import { shownSelection } from './selectors';
-import { CLOSED, type Filters, type State, type Toast } from './state';
+import { CLOSED, type Copied, type Filters, type State, type Toast } from './state';
 
-export { CLOSED, NO_FILTERS, type Dialog, type FileSession, type Filters, type ReadIssue, type ScopeChoice, type State, type Toast } from './state';
+export { CLOSED, NO_FILTERS, type Copied, type CopiedTask, type Dialog, type FileSession, type Filters, type ReadIssue, type ScopeChoice, type State, type Toast } from './state';
 
 export const useStore = create<State>()(() => ({
   ...CLOSED,
@@ -26,11 +26,11 @@ export const useStore = create<State>()(() => ({
 }));
 const { getState: get, setState: set } = useStore;
 
-const PREF_KEYS = ['zoom', 'density', 'gridWidth', 'columns', 'report', 'colorBy', 'critical', 'kpiCollapsed', 'printPaper'] as const;
+const PREF_KEYS = ['zoom', 'density', 'gridWidth', 'taskWidth', 'columns', 'report', 'colorBy', 'critical', 'kpiCollapsed', 'printPaper'] as const;
 
 useStore.subscribe((s, prev) => {
   if (PREF_KEYS.some((k) => s[k] !== prev[k])) {
-    savePrefs({ zoom: s.zoom, density: s.density, gridWidth: s.gridWidth, columns: s.columns, report: s.report, colorBy: s.colorBy, critical: s.critical, kpiCollapsed: s.kpiCollapsed, printPaper: s.printPaper });
+    savePrefs({ zoom: s.zoom, density: s.density, gridWidth: s.gridWidth, taskWidth: s.taskWidth, columns: s.columns, report: s.report, colorBy: s.colorBy, critical: s.critical, kpiCollapsed: s.kpiCollapsed, printPaper: s.printPaper });
   }
 });
 
@@ -117,6 +117,11 @@ export function setGridWidth(mode: 'Plan' | 'Track', width: number | null): void
   set({ gridWidth: { ...get().gridWidth, [mode]: width } });
 }
 
+/** Task column width (§7.7), null = the least; `grid`: the grid width a mode gives up for it. */
+export function setTaskWidth(taskWidth: number | null, grid: Partial<State['gridWidth']> = {}): void {
+  set({ taskWidth, gridWidth: { ...get().gridWidth, ...grid } });
+}
+
 export function toggleColumn(mode: 'Plan' | 'Track', key: ColumnKey): void {
   const { columns } = get();
   const shown = columns[mode].includes(key) ? columns[mode].filter((k) => k !== key) : [...columns[mode], key];
@@ -174,9 +179,9 @@ export function syncView(): void {
 
 /** New search or filters (§7.6): pinned rows go back to following them, and rows they hide leave the selection. */
 export function setFilters(filters: Partial<Filters>): void {
-  const { plan, result, selection, anchor } = get();
+  const { plan, result, collapsed, selection, anchor } = get();
   const next = { ...get().filters, ...filters };
-  const shown = (ids: number[]) => shownSelection({ plan, result, filters: next, pinned: [], selection: ids });
+  const shown = (ids: number[]) => shownSelection({ plan, result, collapsed, filters: next, pinned: [], selection: ids });
   set({ filters: next, pinned: [], selection: shown(selection), anchor: anchor !== null && shown([anchor]).length > 0 ? anchor : null });
 }
 
@@ -192,6 +197,11 @@ export function setIssuesTab(tab: State['issuesTab']): void {
 
 export function closePanel(): void {
   set({ panel: null });
+}
+
+/** What Ctrl+C put on the clipboard: the tasks behind it, or null for anything else (§7.15). */
+export function setCopied(copied: Copied | null): void {
+  set({ copied });
 }
 
 let toastId = 0;

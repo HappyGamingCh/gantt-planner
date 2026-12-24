@@ -1,17 +1,19 @@
 // Main view (SPEC §7.3): header, KPI strip, toolbar, then the grid and the Gantt side by side, sharing the vertical
 // scroll. A splitter sets the grid width. The drawer and the Issues panel slide over the Gantt side.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { GRID_WIDTH, ROW_HEIGHTS, TIMELINE_HEIGHT } from '../../config';
 import { planCalendar } from '../../engine/compute';
 import type { ComputeResult, Plan } from '../../engine/types';
 import { assigneeInfo, assigneeNames, rowsOf, shownRows } from '../../store/selectors';
-import { setGridWidth, todayISO, useStore } from '../../store/store';
+import { setGridWidth, setTaskWidth, todayISO, useStore } from '../../store/store';
 import { TaskDrawer } from '../drawer/TaskDrawer';
 import { Gantt, LABEL_ROOM, rowDates } from '../gantt/Gantt';
 import { ganttRange, hoursOf, makeScale, type GanttScale } from '../gantt/scale';
 import { Grid } from '../grid/Grid';
 import { autoGridWidth, columnsWidth, visibleColumns } from '../grid/columns';
+import { clamp, maxPane, paneWidth, savedTaskWidth, taskDrag, taskExtra, taskMin } from '../grid/gridWidth';
 import { GRID_ID } from '../common/focus';
+import { useDragX } from '../common/useDragX';
 import { Header } from '../header/Header';
 import { IssuesPanel } from '../issues/IssuesPanel';
 import { KpiStrip } from '../kpi/KpiStrip';
@@ -61,6 +63,7 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const filters = useStore((s) => s.filters);
   const pinned = useStore((s) => s.pinned);
   const gridWidth = useStore((s) => s.gridWidth);
+  const taskWidth = useStore((s) => s.taskWidth);
   const columns = useStore((s) => s.columns);
   const colorBy = useStore((s) => s.colorBy);
   const critical = useStore((s) => s.critical);
@@ -72,8 +75,16 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const workspaceWidth = useWidth(workspace);
 
   const { project } = plan;
-  // §7.3: the grid fits its visible columns (up to 60 % of the window) until the splitter sets a width for this mode.
-  const paneWidth = gridWidth[project.mode] ?? autoGridWidth(columnsWidth(visibleColumns(columns[project.mode], project.time?.unit === 'Hours')), workspaceWidth);
+  // §7.3: the grid fits its visible columns (up to 60 % of the window) until the splitter sets a width for this mode,
+  // and grows by what the Task column was widened (§7.7).
+  const base = gridWidth[project.mode] ?? autoGridWidth(columnsWidth(visibleColumns(columns[project.mode], project.time?.unit === 'Hours')), workspaceWidth);
+  const extra = taskExtra(taskWidth);
+  const pane = paneWidth(base, extra, workspaceWidth);
+  const taskLeast = taskMin(pane, extra, base);
+  const resizeTask = (drawn: number) => {
+    const { from, saved } = taskDrag(drawn, taskLeast, gridWidth[project.mode]);
+    return { from, to: (width: number) => setTaskWidth(savedTaskWidth(width), { [project.mode]: saved }) };
+  };
   const all = useMemo(() => rowsOf(plan, result), [plan, result]);
   const collapsed = useStore((s) => s.collapsed);
   const rows = useMemo(() => shownRows(all, filters, pinned, collapsed), [all, filters, pinned, collapsed]);
@@ -130,17 +141,34 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
       <div
         className="pane pane-grid"
         ref={gridPane}
-        style={{ width: paneWidth }}
+        style={{ width: pane }}
         onScroll={follow(gridPane, ganttPane)}
         onWheel={(e) => {
           if (ganttPane.current && e.deltaY) ganttPane.current.scrollTop += e.deltaY;
         }}
       >
-        <Grid key={session} rows={rows} tasks={plan.tasks} mode={project.mode} shown={columns[project.mode]} info={info} suggestions={suggestions} selection={selection} />
+        <Grid
+          key={session}
+          rows={rows}
+          tasks={plan.tasks}
+          mode={project.mode}
+          shown={columns[project.mode]}
+          taskWidth={taskLeast}
+          onResizeTask={resizeTask}
+          info={info}
+          suggestions={suggestions}
+          selection={selection}
+        />
         {rows.length === 0 && all.length > 0 && <p className="no-match">No task matches the search or filters.</p>}
         {all.length === 0 && <EmptyPlan mode={project.mode} />}
       </div>
-      <Splitter width={paneWidth} onChange={(width) => setGridWidth(project.mode, width)} onFit={() => setGridWidth(project.mode, null)} />
+      <Splitter
+        width={pane}
+        min={GRID_WIDTH.min + extra}
+        max={maxPane(extra, workspaceWidth)}
+        onChange={(width) => setGridWidth(project.mode, clamp(width - extra, GRID_WIDTH.min, GRID_WIDTH.max))}
+        onFit={() => setGridWidth(project.mode, null)}
+      />
       <div
         className="pane pane-gantt"
         ref={ganttPane}
@@ -201,37 +229,13 @@ function useFocusOnReturn(main: RefObject<HTMLElement | null>, hidden: boolean):
   }, [main, hidden]);
 }
 
-const clamp = (w: number) => Math.min(GRID_WIDTH.max, Math.max(GRID_WIDTH.min, w));
-
 /** Draggable divider between grid and Gantt; arrow keys move it too. Double-click or Enter fits the columns again. */
-function Splitter({ width, onChange, onFit }: { width: number; onChange: (width: number) => void; onFit: () => void }) {
-  const [dragging, setDragging] = useState(false);
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault(); // no text selection while dragging
-    const startX = e.clientX;
-    // Captured: the cursor and colour hold however fast the pointer moves, and a release anywhere ends the drag.
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // the pointer is already gone; the window listeners still end the drag
-    }
-    setDragging(true);
-    const move = (ev: globalThis.PointerEvent) => onChange(clamp(width + ev.clientX - startX));
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      setDragging(false);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-  };
+function Splitter({ width, min, max, onChange, onFit }: { width: number; min: number; max: number; onChange: (width: number) => void; onFit: () => void }) {
+  const { dragging, start } = useDragX();
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault(); // the page doesn't scroll as well
-      onChange(clamp(width + (e.key === 'ArrowLeft' ? -24 : 24)));
+      onChange(width + (e.key === 'ArrowLeft' ? -24 : 24));
     } else if (e.key === 'Enter') onFit();
   };
   return (
@@ -243,10 +247,10 @@ function Splitter({ width, onChange, onFit }: { width: number; onChange: (width:
       title="Drag to resize · double-click to fit the columns"
       aria-valuenow={width}
       aria-valuetext={`${Math.round(width)} px`}
-      aria-valuemin={GRID_WIDTH.min}
-      aria-valuemax={GRID_WIDTH.max}
+      aria-valuemin={Math.min(min, max)}
+      aria-valuemax={max}
       tabIndex={0}
-      onPointerDown={onPointerDown}
+      onPointerDown={(e) => start(e, (dx) => onChange(width + dx))}
       onKeyDown={onKeyDown}
       onDoubleClick={onFit}
     />

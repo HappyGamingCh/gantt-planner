@@ -78,11 +78,19 @@ export const MAX_DAYS = 3650;
  * (from about 16 digits, adding 1 gives the same number). A bigger ID gets the next free ID. */
 export const MAX_ID = 999_999_999_999;
 
+/** Most rows one paste takes (SPEC §7.15). */
+export const PASTE_ROWS = 500;
+
 /** Undo keeps this many steps (SPEC §8). */
 export const UNDO_LIMIT = 100;
 
 /** Grid width (SPEC §7.3): splitter limits, px, and the share of the workspace a grid fitted to its columns may take. */
 export const GRID_WIDTH = { min: 320, max: 900, share: 0.6 } as const;
+/**
+ * Task column width (SPEC §7.7): limits, px (the least is the default), and what always stays in view beside it: some of
+ * the other columns, and of the Gantt.
+ */
+export const TASK_WIDTH = { min: 200, max: 800, othersRoom: 160, ganttRoom: 200 } as const;
 
 /**
  * Report chart palette (SPEC §9.2); hex is allowed here (CLAUDE.md). Each value mirrors a token, and every mark is

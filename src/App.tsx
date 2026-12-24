@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { init } from './store/files';
 import { syncView, useStore, viewOfHash } from './store/store';
 import { BusyOverlay } from './ui/common/BusyOverlay';
+import { useDateBoxClipboard } from './ui/common/dateBox';
 import { Dialogs } from './ui/common/Dialogs';
 import { ToastHost } from './ui/common/Toast';
 import { useDocumentTitle } from './ui/common/documentTitle';
@@ -18,6 +19,7 @@ export function App() {
   const dragging = useDropToOpen();
   useShortcuts();
   useUnsavedGuard();
+  useDateBoxClipboard();
   useDocumentTitle();
   useEffect(() => {
     void init();

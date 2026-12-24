@@ -2,7 +2,7 @@
 // Track mode puts progress and actuals first and shows the plan read-only (except tasks added this session).
 import { ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { ComputeResult, Plan } from '../../engine/types';
+import type { ComputeResult, Plan, TimeSettings } from '../../engine/types';
 import { deleteTasks, editTask, finishSetByLink, leafIdsOf, readOnlyReason, setScope, type EditField } from '../../store/edit';
 import { linksOf } from '../../store/predecessors';
 import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore, type ScopeChoice } from '../../store/store';
@@ -68,8 +68,10 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   );
   // An hours plan's dates carry their times (§7.9): `2026-11-02T13:00` for the date-time fields.
   const hours = plan.project.time?.unit === 'Hours' ? plan.project.time : undefined;
-  const at = (d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
-    !d || !hours ? d : `${d}T${clock(Math.min(23 * 60 + 59, minutes ?? (kind === 'start' ? hours.workStart : dayEnd(hours))))}`;
+  const timeOf = (h: TimeSettings, minutes: number | undefined, kind: 'start' | 'finish') => clock(Math.min(23 * 60 + 59, minutes ?? (kind === 'start' ? h.workStart : dayEnd(h))));
+  const at = (d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') => (!d || !hours ? d : `${d}T${timeOf(hours, minutes, kind)}`);
+  const startTime = hours && timeOf(hours, undefined, 'start');
+  const finishTime = hours && timeOf(hours, undefined, 'finish');
   const planned = (
     <Section key="planned" title="Planned" locked={locked('plannedDuration')}>
       <div className={hours ? 'drawer-row drawer-row-plan drawer-row-hours' : 'drawer-row drawer-row-plan'}>
@@ -82,7 +84,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
           hint={reason('plannedStart')}
           linked={r.links.length > 0}
           half={r.plannedStartPM ? 'afternoon' : undefined}
-          dateTime={hours !== undefined}
+          dateTime={startTime}
         />
         <DaysField key={`duration-${task.id}`} label="Duration" value={r.plannedDuration} onSave={edit('plannedDuration')} readOnly={locked('plannedDuration')} hint={reason('plannedDuration')} hoursPerDay={hours?.hoursPerDay} />
         <DateField
@@ -95,7 +97,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
           linked={finishSetByLink(r)}
           required="Finish can't be blank — change the duration instead"
           half={r.plannedFinishMidday ? 'midday' : undefined}
-          dateTime={hours !== undefined}
+          dateTime={finishTime}
         />
       </div>
     </Section>
@@ -108,8 +110,8 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   const actual = (
     <Section key="actual" title="Actual" locked={locked('actualStart')}>
       <div className={hours ? 'drawer-row drawer-row-stack' : 'drawer-row'}>
-        <DateField key={`start-${task.id}`} label="Start" value={at(r.actualStart, r.actualStartTime, 'start')} onSave={edit('actualStart')} readOnly={locked('actualStart')} hint={reason('actualStart')} dateTime={hours !== undefined} />
-        <DateField key={`finish-${task.id}`} label="Finish" value={at(task.actualFinish, r.actualFinishTime, 'finish')} onSave={edit('actualFinish')} readOnly={locked('actualFinish')} hint={reason('actualFinish')} dateTime={hours !== undefined} />
+        <DateField key={`start-${task.id}`} label="Start" value={at(r.actualStart, r.actualStartTime, 'start')} onSave={edit('actualStart')} readOnly={locked('actualStart')} hint={reason('actualStart')} dateTime={startTime} />
+        <DateField key={`finish-${task.id}`} label="Finish" value={at(task.actualFinish, r.actualFinishTime, 'finish')} onSave={edit('actualFinish')} readOnly={locked('actualFinish')} hint={reason('actualFinish')} dateTime={finishTime} />
       </div>
     </Section>
   );
@@ -184,7 +186,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
         </div>
       </div>
       <div className="drawer-name">
-        <TextField key={task.id} label="Task name" value={task.name} onSave={edit('name')} autoFocus={focus} required="A task needs a name" />
+        <TextField key={task.id} label="Task name" value={task.name} onSave={edit('name')} autoFocus={focus} required="A task needs a name" nameOf={task.id} />
         <div className="drawer-chips">
           {drawerChips(r).map((chip) => (
             <span key={chip.label} className={`status-chip st-${chip.slug}`}>

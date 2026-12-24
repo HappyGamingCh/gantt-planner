@@ -78,6 +78,47 @@
   background: inherit;
 }
 
+/* §7.7 The Task column's edge: a short bar in its heading marks the one column that can be resized; the whole edge
+   lights up under the pointer, with the focus and while it is dragged. */
+.task-resizer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.task-resizer::before {
+  content: '';
+  position: absolute;
+  right: 3px;
+  bottom: 7px;
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--border-strong);
+}
+
+.task-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+  transition: background-color var(--ease);
+}
+
+.task-resizer:hover::after,
+.task-resizer:focus-visible::after,
+.task-resizer.dragging::after {
+  background: var(--accent);
+}
+
 /* The freeze line (Excel's freeze pane): right of the Task column, in the header and the body */
 .grid-head .cell-sticky:nth-child(2),
 .grid-row .cell-sticky:nth-child(2) {

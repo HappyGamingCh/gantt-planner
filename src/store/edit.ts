@@ -1,16 +1,16 @@
 // Plan edits (SPEC §6, §8). Each exported action is one undo step (undo.ts) and recomputes the plan. The rules of
 // a single field edit are in rules.ts; Plan ↔ Track in mode.ts.
-import { planCalendar } from '../engine/compute';
 import { isPlanDate } from '../engine/dates';
 import { hoursPerDayOf } from '../engine/hours';
 import type { ComputeResult, ISODate, Plan, Project, QuickFix, Scope, Task } from '../engine/types';
 import { cleanName } from '../excel/cells';
-import { blockEnd, hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withLevels, withTheirTasks } from './outlineOps';
+import { addPlace, insertTasks, newStart, newTask, nextId } from './insert';
+import { hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withTheirTasks } from './outlineOps';
 import { linksOf, renumberBlockers, renumberLinks, withLink, withoutLinks, wouldCycle } from './predecessors';
-import { DATE_RANGE_MESSAGE, editRules, readOnlyReason, type EditField, type EditValue } from './rules';
+import { applyEdit, DATE_RANGE_MESSAGE, setByUser, type EditField, type EditValue } from './rules';
 import { rowsOf, shownRows, shownSelection } from './selectors';
 import { openIssues, showToast, useStore } from './store';
-import { commit, undo } from './undo';
+import { commit, undoToast } from './undo';
 
 export { DATE_RANGE_MESSAGE, finishSetByLink, readOnlyReason, type EditField, type EditValue } from './rules';
 export { confirmPlanMode, setMode } from './mode';
@@ -25,22 +25,9 @@ export function editTask(id: number, field: EditField, value: EditValue): void {
   const { plan, result } = get();
   const task = plan?.tasks.find((t) => t.id === id);
   if (!plan || !result || !task) return;
-  const r = result.tasks.find((t) => t.id === id);
-  const reason = readOnlyReason(field, task, r, plan.project.mode);
-  if (reason) return showToast(reason);
-  const { patch, message } = editRules(task, r, field, value, plan);
-  if (!patch) return message ? showToast(message) : undefined; // refused: the message says why
-  if (commit((p) => ({ ...p, tasks: p.tasks.map((t) => (t.id === id ? { ...t, ...patch, ...setByUser(t, patch) } : t)) })) && message) showToast(message);
-}
-
-/**
- * A planned field the user sets (cell, drawer, bar drag) stops keeping the text Excel had there (§4.8); a Planned
- * Finish edit sets the duration. The values settle() derives after every edit don't count.
- */
-function setByUser(task: Task, patch: Partial<Task>): Partial<Task> {
-  if (!task.unparsed?.some((f) => f in patch)) return {};
-  const unparsed = task.unparsed.filter((f) => !(f in patch));
-  return { unparsed: unparsed.length > 0 ? unparsed : undefined };
+  const { task: edited, message } = applyEdit(task, result.tasks.find((t) => t.id === id), field, value, plan);
+  if (!edited) return message ? showToast(message) : undefined; // refused: the message says why
+  if (commit((p) => ({ ...p, tasks: p.tasks.map((t) => (t.id === id ? edited : t)) })) && message) showToast(message);
 }
 
 /** The leaf tasks a row stands for (§5.12): itself, or a major task's leaf tasks. */
@@ -76,26 +63,10 @@ export function setScope(id: number, scope: Scope | undefined): void {
 export function addTask(): void {
   const { plan, result, maxIdEver, reveal, pinned, collapsed } = get();
   if (!plan || !result) return;
-  const after = picked().at(-1);
-  const found = plan.tasks.findIndex((t) => t.id === after);
-  // §8 with major tasks: an expanded one gets it as its first task; after a collapsed one it goes past its tasks.
-  const levels = levelsOf(plan.tasks);
-  const outlined = levels.some((l) => l > 1);
-  const summary = found >= 0 && isSummaryAt(levels, found);
-  const index = found < 0 ? plan.tasks.length : summary && collapsed.includes(after!) ? blockEnd(levels, found) : found + 1;
-  const level = found < 0 ? 1 : levels[found]! + (summary && !collapsed.includes(after!) ? 1 : 0);
-  const id = Math.max(maxIdEver, ...plan.tasks.map((t) => t.id)) + 1;
-  const base = (found < 0 ? undefined : result.tasks.find((r) => r.id === after)?.plannedStart) ?? plan.project.projectStart;
-  // §8 Track mode: new work starts no earlier than the first day after the status date (R, §5.6), else it is Late at once.
-  const earliest = planCalendar(plan).nextWorkday(plan.project.statusDate);
-  const plannedStart = plan.project.mode === 'Track' && base < earliest ? earliest : base;
-  const task: Task = { id, name: 'New task', assigned: [], predecessorsText: '', plannedStart, plannedDuration: 1, progress: 0, remarks: '', extra: {} };
-  if (plan.project.mode === 'Track') task.isNewThisSession = true;
-  const add = (tasks: Task[]): Task[] => {
-    const list = [...tasks.slice(0, index), task, ...tasks.slice(index)];
-    return outlined ? withLevels(list, [...levels.slice(0, index), level, ...levels.slice(index)]) : list;
-  };
-  commit((p) => ({ ...p, tasks: add(p.tasks) }), {
+  const place = addPlace(plan.tasks, picked().at(-1), collapsed);
+  const id = nextId(plan, maxIdEver);
+  const task = newTask(plan, id, newStart(plan, result, place.below ?? place.inside));
+  commit((p) => ({ ...p, tasks: insertTasks(p.tasks, place, [task], [place.level]) }), {
     selection: [id],
     anchor: id,
     drawerId: id,
@@ -133,9 +104,7 @@ export function deleteTasks(ids: readonly number[], confirmed = false): void {
     }),
     { selection: [], anchor: null, drawerId: null, dialog: null },
   );
-  if (!done) return;
-  const deleted = get().plan; // the toast's Undo undoes this delete only, never a later action
-  showToast(count === 1 ? 'Task deleted' : `${count} tasks deleted`, { label: 'Undo', run: () => get().plan === deleted && undo() });
+  if (done) undoToast(count === 1 ? 'Task deleted' : `${count} tasks deleted`);
 }
 
 export function deleteSelected(): void {

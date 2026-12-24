@@ -1,0 +1,176 @@
+/* Paste dialog (SPEC §7.15): as wide as the window allows; only the table scrolls, so the lines above it and the buttons
+   stay in view. `[open]` keeps the closed dialog hidden. */
+.dialog-paste {
+  width: min(1120px, calc(100vw - 2 * var(--sp-6)));
+}
+
+.dialog-paste[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 2 * var(--sp-6));
+  overflow: hidden;
+}
+
+.dialog-paste .dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-height: 0;
+  margin: 0 calc(-1 * var(--sp-2)); /* room for the amber and red lines' own padding, and for focus rings */
+  padding: 2px var(--sp-2);
+  overflow-y: auto; /* a window too short for the lines and some of the table */
+}
+
+.dialog-paste .dialog-actions {
+  margin-top: var(--sp-4);
+}
+
+/* What to know before adding: plain lines, amber ones to check, red ones for what is lost */
+.paste-notes {
+  display: grid;
+  flex: none;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-md);
+  line-height: var(--lh);
+  overflow-wrap: anywhere;
+}
+
+.paste-note-warning,
+.paste-note-error {
+  justify-self: start;
+  margin-left: calc(-1 * var(--sp-2)); /* their text lines up with the plain lines' */
+  padding: 3px var(--sp-2);
+  border-radius: var(--radius-xs);
+}
+
+.paste-note-warning {
+  background: var(--risk-soft);
+  color: var(--risk-text);
+}
+
+.paste-note-error {
+  background: var(--late-soft);
+  color: var(--late-text);
+}
+
+.paste-choices {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1) var(--sp-6);
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+
+.paste-choices .check {
+  min-height: var(--control-h);
+}
+
+.paste-order {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.paste-table-box {
+  flex: 1 1 auto;
+  min-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+/* Separate borders: collapsed ones scroll away from under a sticky head */
+.paste-table {
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--lh-ui);
+}
+
+.paste-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px var(--sp-1);
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.paste-table select {
+  width: 100%;
+  min-width: 112px;
+  height: var(--control-h-sm);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--border-strong);
+  border-bottom-color: var(--field-edge);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-medium);
+}
+
+.paste-table select[data-unused] {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+/* The copied heading, under its column's drop-down */
+.paste-heading {
+  display: block;
+  max-width: 280px;
+  margin-top: 3px;
+  padding: 0 var(--sp-1);
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paste-table td {
+  max-width: 420px;
+  height: 28px;
+  padding: 0 var(--sp-2);
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paste-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.paste-major td {
+  background: var(--summary-band);
+  font-weight: var(--fw-semibold);
+}
+
+/* §7.15: not used, or not in the copied cells · differs from them · can't be read */
+.paste-table .paste-unused,
+.paste-table .paste-default {
+  color: var(--text-3);
+  font-weight: var(--fw-regular);
+}
+
+.paste-table .paste-changed {
+  background: var(--risk-soft);
+  color: var(--risk-text);
+}
+
+.paste-table .paste-unreadable {
+  background: var(--late-soft);
+  color: var(--late-text);
+}

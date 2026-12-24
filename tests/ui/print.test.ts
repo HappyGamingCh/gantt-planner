@@ -3,7 +3,8 @@ import { DEFAULT_COLUMNS, OPTIONAL_COLUMNS, RESOURCE_PALETTE } from '../../src/c
 import { computePlan } from '../../src/engine/compute';
 import type { Plan } from '../../src/engine/types';
 import { assigneeInfo, rowsOf, type Row } from '../../src/store/selectors';
-import { cellText, cellTone, legendAssignees, paginate, PAPER, printColumns, rowsPerPage } from '../../src/ui/print/printLayout';
+import { cellText } from '../../src/ui/common/cellText';
+import { cellTone, legendAssignees, paginate, PAPER, printColumns, rowsPerPage } from '../../src/ui/print/printLayout';
 import { makeProject, makeTask } from '../engine/helpers';
 
 // Print Gantt (SPEC §9.4).

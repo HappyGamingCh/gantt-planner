@@ -2,12 +2,13 @@
 // in this order. `field` + `editor` make a column editable, subject to the mode rules of edit.ts.
 import { Flag, GripVertical, Link2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { GRID_WIDTH, type ColumnKey } from '../../config';
+import { GRID_WIDTH, TASK_WIDTH, type ColumnKey } from '../../config';
 import type { Project } from '../../engine/types';
 import { finishSetByLink, type EditField } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { dayEnd, formatTime as clock } from '../../engine/hours';
-import { formatDate, formatDays, formatVariance, plural, unitOf, withClock } from '../common/format';
+import { dateText } from '../common/cellText';
+import { formatDays, formatVariance, plural, unitOf } from '../common/format';
 import { AssigneeChips, ProgressCell, ScopeChip, StatusChip } from './cells';
 import { OutlineSlot } from './outlineCells';
 
@@ -36,10 +37,6 @@ export interface Column {
 
 const label = (text: string) => () => text;
 const always = () => true;
-/** A cell's date with an hours plan's time (§7.7): a start at its hour, a finish at the end of its last hour. */
-export const dateText = (row: Row, d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
-  !d ? '' : row.time ? withClock(formatDate(d), minutes ?? (kind === 'start' ? row.time.workStart : dayEnd(row.time))) : formatDate(d);
-
 /** A date editor's value: `2026-11-02`, or an hours plan's `2026-11-02T13:00` (the end of a day at midnight: 23:59). */
 const dateValue = (row: Row, d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
   !d ? '' : row.time ? `${d}T${clock(Math.min(23 * 60 + 59, minutes ?? (kind === 'start' ? row.time.workStart : dayEnd(row.time))))}` : d;
@@ -69,7 +66,7 @@ const CATALOG: Column[] = [
   {
     key: 'task',
     header: label('Task'),
-    width: 200,
+    width: TASK_WIDTH.min,
     field: 'name',
     editor: 'text',
     editValue: ({ task }) => task.name,
@@ -249,11 +246,13 @@ export const isCalcCell = (row: Row, c: Column): boolean => (row.r.summary !== u
 /** Optional columns, for the Columns popover. */
 export const OPTIONAL = CATALOG.filter((c) => c.key !== 'id' && c.key !== 'task');
 
-/** ID, Task and the chosen columns, in catalog order. */
-/** `hours`: an hours plan's date columns are wider, for the time (§7.7). */
-export function visibleColumns(shown: readonly ColumnKey[], hours = false): Column[] {
+/**
+ * ID, Task and the chosen columns, in catalog order. `hours`: an hours plan's date columns are wider, for the time;
+ * `taskWidth`: the Task column's least width (§7.7).
+ */
+export function visibleColumns(shown: readonly ColumnKey[], hours = false, taskWidth: number = TASK_WIDTH.min): Column[] {
   const columns = CATALOG.filter((c) => c.key === 'id' || c.key === 'task' || shown.includes(c.key));
-  return hours ? columns.map((c) => (c.dateTime ? { ...c, width: c.width + DATE_TIME_EXTRA } : c)) : columns;
+  return columns.map((c) => (c.key === 'task' ? { ...c, width: taskWidth } : hours && c.dateTime ? { ...c, width: c.width + DATE_TIME_EXTRA } : c));
 }
 
 /** Width a time adds to a date column (` 13:00` at 13 px). */

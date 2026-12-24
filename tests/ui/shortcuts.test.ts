@@ -42,6 +42,7 @@ describe('Ctrl+S / Ctrl+O over a dialog — SPEC §7.12', () => {
       { kind: 'planMode' },
       { kind: 'delete', ids: [1], dependents: 1 },
       { kind: 'renumber' },
+      { kind: 'paste', rows: [] },
     ];
     expect(blocked.map(fileShortcutsAllowed)).toEqual(blocked.map(() => false));
   });

@@ -6,15 +6,13 @@ import { indentSelected, outdentSelected, setCollapsedOf } from '../../store/out
 import { closeDrawer, closePanel, closeView, openDrawer, openPrint, useStore, type Dialog } from '../../store/store';
 import { redo, undo } from '../../store/undo';
 import { flushPendingEdit } from '../grid/pendingEdit';
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+import { isTyping } from './focus';
 
 /**
- * Finishes an edit in progress before a shortcut acts on the plan: inline editors and drawer fields save when they
+ * Finishes an edit in progress before a shortcut or a paste acts on the plan: inline editors and drawer fields save when they
  * lose focus, the grid's popover editors (Assigned, Progress) when flushed.
  */
-function finishEdit() {
+export function finishEdit(): void {
   if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
   flushPendingEdit();
 }

@@ -3,10 +3,9 @@
 // Progress open as popovers next to the cell (CellPopovers.tsx).
 import { useId, useMemo, useRef, useState } from 'react';
 import { PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
-import { parsePredecessors } from '../../engine/links';
-import type { Task } from '../../engine/types';
+import { dayEnd, formatTime as clock } from '../../engine/hours';
 import type { EditValue } from '../../store/edit';
-import { wouldCycle } from '../../store/predecessors';
+import { predecessorProblem } from '../../store/predecessors';
 import { showToast, useStore } from '../../store/store';
 import { parseDuration } from '../common/numbers';
 import { AssignedEditor, ProgressEditor } from './CellPopovers';
@@ -45,7 +44,8 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
   const hintId = useId();
   const days = kind === 'number' ? parseDuration(value, row.time?.hoursPerDay) : null;
   const problem = (incomplete: boolean) => days?.error ?? (kind === 'date' ? dateEditProblem(value.slice(0, 10), incomplete) : undefined);
-  const dateTime = kind === 'date' && row.time !== undefined; // an hours plan's dates carry a time (§7.7)
+  const time = kind === 'date' ? row.time : undefined; // an hours plan's dates carry a time (§7.7)
+  const isFinish = column.key === 'finish' || column.key === 'actualFinish';
   const error = problem(badDate);
   const hint = error ?? days?.note;
   // null: can't be saved, the editor stays open (its hint says why); undefined: unchanged, nothing to save.
@@ -61,9 +61,12 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
       <input
         ref={input}
         className={`cell-input${kind === 'date' ? ' cell-input-date' : ''}${error ? ' cell-invalid' : ''}`}
-        type={dateTime ? 'datetime-local' : kind === 'date' ? 'date' : 'text'}
-        min={kind === 'date' ? (dateTime ? `${PLAN_DATE_MIN}T00:00` : PLAN_DATE_MIN) : undefined}
-        max={kind === 'date' ? (dateTime ? `${PLAN_DATE_MAX}T23:59` : PLAN_DATE_MAX) : undefined}
+        type={time ? 'datetime-local' : kind === 'date' ? 'date' : 'text'}
+        min={kind === 'date' ? (time ? `${PLAN_DATE_MIN}T00:00` : PLAN_DATE_MIN) : undefined}
+        max={kind === 'date' ? (time ? `${PLAN_DATE_MAX}T23:59` : PLAN_DATE_MAX) : undefined}
+        // Ctrl+V (§7.15): the time of a date pasted without one; the task a list or table pasted into its name goes below.
+        data-time={time && clock(isFinish ? Math.min(23 * 60 + 59, dayEnd(time)) : time.workStart)}
+        data-task-name={column.key === 'task' ? row.task.id : undefined}
         inputMode={kind === 'number' ? 'decimal' : undefined}
         aria-label={column.header('Plan')}
         aria-invalid={!!error}
@@ -125,20 +128,6 @@ function TextAreaEditor({ column, row, seed, onCommit, onCancel }: EditorProps) 
       onBlur={() => finish(parsed())}
     />
   );
-}
-
-/** Live check of predecessor notation (§7.7): the first problem shows under the cell. */
-function predecessorProblem(text: string, task: Task, tasks: readonly Task[], summaries: readonly number[], hoursPerDay?: number): string | null {
-  const ids = new Set(tasks.map((t) => t.id));
-  for (const token of parsePredecessors(text, hoursPerDay)) {
-    if (token.error === 'unsupported') return `“${token.raw}”: SF links are not supported yet`;
-    if (!token.link) return `“${token.raw}” is not valid notation — e.g. 3, 3SS, 3FF, 3+2`;
-    if (token.link.predId === task.id) return 'A task cannot depend on itself';
-    if (!ids.has(token.link.predId)) return `Task ${token.link.predId} does not exist`;
-    if (summaries.includes(token.link.predId)) return `${token.link.predId} is a major task — link a task inside it`;
-    if (wouldCycle(tasks, token.link.predId, task.id, hoursPerDay)) return `Task ${token.link.predId} already depends on this task`;
-  }
-  return null;
 }
 
 function PredecessorsEditor({ column, row, seed, anchor, tasks, onCommit, onCancel }: EditorProps) {

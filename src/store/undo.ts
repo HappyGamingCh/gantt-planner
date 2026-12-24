@@ -4,7 +4,7 @@ import { UNDO_LIMIT } from '../config';
 import { computePlan } from '../engine/compute';
 import type { Change, ComputeResult, Plan } from '../engine/types';
 import { samePlanned, withPlanned } from './places';
-import { useStore, type State } from './store';
+import { showToast, useStore, type State } from './store';
 
 const { getState: get, setState: set } = useStore;
 
@@ -86,6 +86,7 @@ export function commit(update: (plan: Plan) => Plan, extra: Partial<State> = {},
     redo: [],
     dirty: next.plan !== cleanPlan,
     ...retireActionToast(),
+    ...(ids ? { copied: null } : {}), // its links name the old numbers
     ...extra,
   });
   return true;
@@ -111,6 +112,7 @@ function restore(target: Plan, undo: Plan[], redo: Plan[], ids?: ReadonlyMap<num
     drawerId: one(drawerId),
     pinned: kept(pinned),
     ...retireActionToast(),
+    ...(ids ? { copied: null } : {}),
   });
 }
 
@@ -120,6 +122,12 @@ export function undo(): void {
   const { plan, undo: past, redo: future } = get();
   const previous = past.at(-1);
   if (plan && previous) restore(previous, past.slice(0, -1), [...future, plan], inverse(renumbered.get(plan)));
+}
+
+/** Says what the step just made did, with an Undo that takes back that step only, never a later one. */
+export function undoToast(message: string): void {
+  const made = get().plan;
+  showToast(message, { label: 'Undo', run: () => get().plan === made && undo() });
 }
 
 export function redo(): void {

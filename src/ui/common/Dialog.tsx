@@ -6,8 +6,9 @@ export interface DialogAction {
   label: string;
   onClick: () => void;
   primary?: boolean;
-  /** The action to focus when the dialog has no form field (default: the primary one). */
+  /** Focused when the dialog opens, before any form field; without one, the primary action when there is no field. */
   focus?: boolean;
+  disabled?: boolean;
 }
 
 /**
@@ -20,11 +21,17 @@ export function focusedAction(actions: readonly DialogAction[]): number {
   return marked >= 0 ? marked : actions.findIndex((a) => a.primary);
 }
 
-/** What an open dialog focuses: its first form field (New plan, Project settings), else the focused action. */
-function initialFocus(dialog: HTMLDialogElement): HTMLElement | null {
+/**
+ * What an open dialog focuses: the action marked `focus` (Paste tasks: Enter adds), else the field its body marks, its
+ * first form field (New plan, Project settings) or the focused action.
+ */
+function initialFocus(dialog: HTMLDialogElement, actions: readonly DialogAction[]): HTMLElement | null {
+  const action = dialog.querySelector<HTMLElement>('.dialog-actions [data-autofocus]:not(:disabled)');
+  if (action && actions.some((a) => a.focus)) return action;
   return (
+    dialog.querySelector<HTMLElement>('.dialog-body [data-autofocus]') ??
     dialog.querySelector<HTMLElement>('.dialog-body input:not(:disabled), .dialog-body select, .dialog-body textarea') ??
-    dialog.querySelector<HTMLElement>('.dialog-actions [data-autofocus]')
+    action
   );
 }
 
@@ -59,7 +66,7 @@ export function Dialog({
   }, []);
   // Again when another dialog takes this one's place (e.g. a save that ends in "Can't save").
   useLayoutEffect(() => {
-    if (ref.current) initialFocus(ref.current)?.focus();
+    if (ref.current) initialFocus(ref.current, actions)?.focus();
   }, [title]);
   return (
     <dialog
@@ -75,7 +82,7 @@ export function Dialog({
       <div className="dialog-body">{children}</div>
       <div className="dialog-actions">
         {actions.map((a, i) => (
-          <button key={a.label} type="button" className={a.primary ? 'btn btn-primary' : 'btn'} onClick={a.onClick} data-autofocus={i === focus ? '' : undefined}>
+          <button key={a.label} type="button" className={a.primary ? 'btn btn-primary' : 'btn'} onClick={a.onClick} disabled={a.disabled} data-autofocus={i === focus ? '' : undefined}>
             {a.label}
           </button>
         ))}

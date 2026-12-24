@@ -1,6 +1,6 @@
 // UI preferences (SPEC §7.13), kept in localStorage. Never project data. Every access is wrapped: where storage
 // is unavailable the defaults are used.
-import { DEFAULT_COLUMNS, DEFAULT_REPORT, GRID_WIDTH, OPTIONAL_COLUMNS, ROW_HEIGHTS, type ColorBy, type ColumnKey, type Density, type Paper, type ReportOptions, type Zoom } from '../config';
+import { DEFAULT_COLUMNS, DEFAULT_REPORT, GRID_WIDTH, OPTIONAL_COLUMNS, ROW_HEIGHTS, TASK_WIDTH, type ColorBy, type ColumnKey, type Density, type Paper, type ReportOptions, type Zoom } from '../config';
 
 const KEY = 'gantt-planner:prefs';
 
@@ -11,6 +11,8 @@ export interface Prefs {
   zoom: Zoom;
   density: Density;
   gridWidth: GridWidth;
+  /** Task column width in both modes (§7.7), px; null = the least. What it is wider by is added to the grid width. */
+  taskWidth: number | null;
   columns: Record<'Plan' | 'Track', ColumnKey[]>;
   report: ReportOptions;
   colorBy: ColorBy;
@@ -26,6 +28,7 @@ export const DEFAULT_PREFS: Prefs = {
   zoom: 'fit',
   density: 'default',
   gridWidth: { Plan: null, Track: null },
+  taskWidth: null,
   columns: DEFAULT_COLUMNS,
   report: DEFAULT_REPORT,
   colorBy: 'status',
@@ -43,8 +46,8 @@ function columnsOr(value: unknown, fallback: ColumnKey[]): ColumnKey[] {
 /** The single width of older versions; 560 was their default, which now means "fit the columns". */
 const OLD_DEFAULT_WIDTH = 560;
 
-const widthOr = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.min(GRID_WIDTH.max, Math.max(GRID_WIDTH.min, Math.round(value))) : null;
+const widthOr = (value: unknown, { min, max }: { min: number; max: number } = GRID_WIDTH): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : null;
 
 /** Per mode; an older single number applies to both modes. */
 function gridWidthOf(value: unknown): GridWidth {
@@ -66,6 +69,7 @@ export function loadPrefs(): Prefs {
       zoom: ZOOMS.includes(saved.zoom as Zoom) ? (saved.zoom as Zoom) : DEFAULT_PREFS.zoom,
       density: (saved.density as Density) in ROW_HEIGHTS ? (saved.density as Density) : DEFAULT_PREFS.density,
       gridWidth: gridWidthOf(saved.gridWidth),
+      taskWidth: widthOr(saved.taskWidth, TASK_WIDTH),
       columns: { Plan: columnsOr(columns.Plan, DEFAULT_COLUMNS.Plan), Track: columnsOr(columns.Track, DEFAULT_COLUMNS.Track) },
       report: {
         summary: flag('summary'),

@@ -44,7 +44,7 @@ const toggled = <T,>(list: readonly T[], item: T) => (list.includes(item) ? list
 export function Toolbar({ plan }: { plan: Plan }) {
   const zoom = useStore((s) => s.zoom);
   const density = useStore((s) => s.density);
-  const selected = useStore((s) => shownSelection(s).length); // rows hidden by the search or filters don't count
+  const selected = useStore((s) => shownSelection(s).length); // rows hidden by the search, the filters or a collapsed major task don't count
   const canUndo = useStore((s) => s.undo.length > 0);
   const canRedo = useStore((s) => s.redo.length > 0);
   const mode = plan.project.mode;

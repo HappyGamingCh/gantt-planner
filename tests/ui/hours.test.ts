@@ -7,6 +7,7 @@ import { createCalendar } from '../../src/engine/calendar';
 import { compute } from '../../src/engine/compute';
 import type { Plan, Task, TimeSettings } from '../../src/engine/types';
 import { rowsOf } from '../../src/store/selectors';
+import { cellText } from '../../src/ui/common/cellText';
 import { parseDuration } from '../../src/ui/common/numbers';
 import { parseLag } from '../../src/ui/drawer/logic';
 import { span } from '../../src/ui/gantt/bars';
@@ -14,7 +15,7 @@ import { dragDates } from '../../src/ui/gantt/drag';
 import { makeScale } from '../../src/ui/gantt/scale';
 import { visibleColumns } from '../../src/ui/grid/columns';
 import { KpiStrip, TrackCards } from '../../src/ui/kpi/KpiStrip';
-import { cellText, printColumns } from '../../src/ui/print/printLayout';
+import { printColumns } from '../../src/ui/print/printLayout';
 import { draftTime, generalTimeDraft, type GeneralDraft } from '../../src/ui/settings/GeneralTab';
 import { makeProject, makeTask } from '../engine/helpers';
 

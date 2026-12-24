@@ -3,6 +3,10 @@
 /** Id of the task grid: where focus goes when the control that had it is gone, and the skip link's target. */
 export const GRID_ID = 'task-grid';
 
+/** Whether keys go into this element as text or a choice: a field, not a button or the grid. */
+export const isTyping = (target: EventTarget | null): boolean =>
+  target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
 /**
  * After a dialog closes: if focus fell to <body> (the control that opened it is gone or disabled, e.g. a menu item
  * or the Delete button once nothing is selected), put it back on that control, else on the task grid, so keyboard

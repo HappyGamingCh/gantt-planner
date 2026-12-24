@@ -1,7 +1,7 @@
 // App state shape (SPEC §3.3) and the reset applied when a plan closes or another opens: types, NO_FILTERS and
 // CLOSED. The store itself and the view actions are in store.ts.
 import type { ColorBy, ColumnKey, Density, Paper, ReportOptions, Zoom } from '../config';
-import type { Change, ComputeResult, Issue, Plan, Scope, Status } from '../engine/types';
+import type { Change, ComputeResult, ISODate, Issue, Plan, Scope, Status, Task, TimeSettings } from '../engine/types';
 import type { Workbook } from '../excel/exceljs';
 import type { TasksLayout } from '../excel/read';
 import type { GridWidth } from './prefs';
@@ -33,9 +33,26 @@ export type Dialog =
   | { kind: 'delete'; ids: number[]; dependents: number; group?: { name: string; tasks: number } } // group: one major task (§8)
   | { kind: 'renumber' }
   | { kind: 'projectSettings'; tab?: 'general' | 'calendar' | 'resources' } // the Settings dialog (§7.14)
+  | { kind: 'paste'; rows: string[][] } // a table from the clipboard, as rows of cells (§7.15)
   | { kind: 'shortcuts' }
   | { kind: 'about' }
   | { kind: 'error'; title: string; message: string; action?: { label: string; run: () => void } };
+
+/** A task as Ctrl+C took it: what a copy of it starts with (§7.15), with the ID and Level it had. */
+export interface CopiedTask extends Pick<Task, 'id' | 'name' | 'assigned' | 'predecessorsText' | 'plannedStartPM' | 'plannedStartTime' | 'remarks' | 'extra'> {
+  plannedStart: ISODate;
+  plannedDuration: number;
+  level: number;
+  /** It had progress or actual dates, which a copy doesn't get. */
+  tracked: boolean;
+}
+
+/** Tasks copied in this plan. Pasting their text again needs no dialog, and the plan's own columns keep their types. */
+export interface Copied {
+  text: string;
+  unit: TimeSettings['unit'];
+  tasks: CopiedTask[];
+}
 
 export interface Toast {
   id: number;
@@ -106,6 +123,7 @@ export interface State {
   panel: 'issues' | null;
   issuesTab: 'problems' | 'changes';
   toast: Toast | null;
+  copied: Copied | null;
   /** Bumped when a plan is opened or created, so the views start over (scroll to the status date or start). */
   session: number;
   /** Track → Plan asks once per opened or created plan (§6). */
@@ -121,6 +139,7 @@ export interface State {
   zoom: Zoom;
   density: Density;
   gridWidth: GridWidth;
+  taskWidth: number | null;
   columns: Record<'Plan' | 'Track', ColumnKey[]>;
   report: ReportOptions;
   colorBy: ColorBy;
@@ -149,6 +168,7 @@ export const CLOSED: Pick<
   | 'drawerId'
   | 'panel'
   | 'toast'
+  | 'copied'
   | 'undo'
   | 'redo'
   | 'filters'
@@ -173,6 +193,7 @@ export const CLOSED: Pick<
   drawerId: null,
   panel: null,
   toast: null,
+  copied: null,
   undo: [],
   redo: [],
   filters: NO_FILTERS,

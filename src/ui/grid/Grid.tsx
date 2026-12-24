@@ -1,5 +1,6 @@
 // Task grid (SPEC §7.7): the chosen columns, row selection (Ctrl/Shift for several) shared with the Gantt, an active
-// cell moved with the arrow keys, and in-cell editing (Enter, F2, double-click or typing). Keys: gridKeys.ts.
+// cell moved with the arrow keys, and in-cell editing (Enter, F2, double-click or typing). Keys: gridKeys.ts; Ctrl+C and
+// Ctrl+V: useClipboard.ts.
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { ROW_HEIGHTS, type ColumnKey } from '../../config';
 import type { Project, Task } from '../../engine/types';
@@ -11,6 +12,8 @@ import { CellEditor, type Move } from './CellEditor';
 import { gridTemplate, isCalcCell, STICKY_COLUMNS, visibleColumns, type Column } from './columns';
 import { clearCell, gridKey, heldWhileEditing, keepActive, type GridCell as Cell, type HiddenCell } from './gridKeys';
 import { DropLine, useRowDrag } from './rowDrag';
+import { TaskResizer, type ResizeTask } from './TaskResizer';
+import { useClipboard } from './useClipboard';
 import './Grid.css';
 
 interface Props {
@@ -18,13 +21,16 @@ interface Props {
   tasks: readonly Task[];
   mode: Project['mode'];
   shown: readonly ColumnKey[];
+  /** The Task column's least width as drawn (§7.7), and what its handle does. */
+  taskWidth: number;
+  onResizeTask: ResizeTask;
   info: Map<string, AssigneeInfo>;
   suggestions: readonly string[];
   selection: number[];
 }
 
-export function Grid({ rows, tasks, mode, shown, info, suggestions, selection }: Props) {
-  const columns = visibleColumns(shown, rows[0]?.time !== undefined); // an hours plan's rows carry its hours (§7.7)
+export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, suggestions, selection }: Props) {
+  const columns = visibleColumns(shown, rows[0]?.time !== undefined, taskWidth); // an hours plan's rows carry its hours (§7.7)
   const [active, setActive] = useState<Cell | null>(null);
   const [editing, setEditing] = useState<(Cell & { seed?: string; anchor: DOMRect }) | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -35,6 +41,7 @@ export function Grid({ rows, tasks, mode, shown, info, suggestions, selection }:
   const outlined = useStore((s) => s.result?.tasks.some((r) => r.level > 1) ?? false);
   const rowHeight = ROW_HEIGHTS[useStore((s) => s.density)];
   const { drag, onPointerDown } = useRowDrag(rows, root, rowHeight);
+  useClipboard({ active, columns, mode, editing: editing !== null });
 
   const cellEl = (cell: Cell) => root.current?.querySelector<HTMLElement>(`[data-row="${cell.id}"] [data-col="${cell.col}"]`) ?? null;
   const lockReason = (row: Row, c: Column) => (c.field ? readOnlyReason(c.field, row.task, row.r, mode) : null);
@@ -172,6 +179,7 @@ export function Grid({ rows, tasks, mode, shown, info, suggestions, selection }:
         {columns.map((c, i) => (
           <div key={c.key} role="columnheader" className={`cell${i < STICKY_COLUMNS ? ' cell-sticky' : ''}${c.align === 'right' ? ' cell-right' : ''}${c.className ? ` ${c.className}` : ''}`} style={cellStyle(i)}>
             {c.header(mode)}
+            {c.key === 'task' && <TaskResizer width={taskWidth} resize={onResizeTask} />}
           </div>
         ))}
       </div>

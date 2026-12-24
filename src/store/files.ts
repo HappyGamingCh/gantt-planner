@@ -15,6 +15,7 @@ import { forgetRecent, loadRecent, saveRecent } from '../io/recent';
 import { SAMPLE_FILE_NAME, buildSampleWorkbook } from '../sample/sampleWorkbook';
 import { plural } from '../ui/common/format';
 import { errorText, showError } from './errors';
+import { NEW_TASK } from './insert';
 import { DATE_RANGE_MESSAGE } from './rules';
 import { problems } from './selectors';
 import { CLOSED, closeView, openIssues, showToast, todayISO, useStore, type ReadIssue, type State } from './store';
@@ -157,7 +158,7 @@ export function createPlan(fields: { name: string; owner: string; projectStart: 
   const name = fields.name.trim() || 'Untitled project';
   const plan: Plan = {
     project: { name, owner: fields.owner.trim(), projectStart: fields.projectStart, statusDate: todayISO(), mode: 'Plan' },
-    tasks: [{ id: 1, name: 'New task', assigned: [], predecessorsText: '', plannedStart: fields.projectStart, plannedDuration: 1, progress: 0, remarks: '', extra: {} }],
+    tasks: [{ id: 1, name: NEW_TASK, assigned: [], predecessorsText: '', plannedStart: fields.projectStart, plannedDuration: 1, progress: 0, remarks: '', extra: {} }],
     resources: [],
     holidays: [],
   };

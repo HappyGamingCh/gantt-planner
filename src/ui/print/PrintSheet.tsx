@@ -3,10 +3,11 @@
 import type { ColorBy } from '../../config';
 import type { Holiday, ISODate } from '../../engine/types';
 import type { AssigneeInfo, Row } from '../../store/selectors';
+import { cellText } from '../common/cellText';
 import { barPaint, LABEL_DX, Links, MarkLabel, PlanMark, SummaryMark, TrackMark } from '../gantt/bars';
 import { gridColumns, showsWeekends, statusX, weekendDays, type GanttScale } from '../gantt/scale';
 import { Timeline } from '../gantt/Timeline';
-import { cellText, cellTone, HEAD_HEIGHT, LEVEL_INDENT, PRINT_ROW, type PrintColumn } from './printLayout';
+import { cellTone, HEAD_HEIGHT, LEVEL_INDENT, PRINT_ROW, type PrintColumn } from './printLayout';
 
 export interface SheetProps {
   /** The page's rows. */

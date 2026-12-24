@@ -28,7 +28,9 @@ export function EmptyPlan({ mode }: { mode: 'Plan' | 'Track' }) {
           <button type="button" className="btn btn-primary" onClick={addTask}>
             <Plus size={16} aria-hidden="true" /> Add task
           </button>
-          <p className="empty-plan-hint">or press Ctrl+Enter. You can also fill the Tasks sheet in Excel and open the file again.</p>
+          <p className="empty-plan-hint">
+            or press Ctrl+Enter, or copy activities in Excel and press Ctrl+V. You can also fill the Tasks sheet in Excel and open the file again.
+          </p>
         </>
       ) : (
         <>

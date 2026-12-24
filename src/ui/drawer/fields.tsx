@@ -47,13 +47,16 @@ function useDraft(value: string, commit: (text: string) => void, { check }: Draf
   };
 }
 
-/** A text field; `required` is the message shown when it is left blank (the plan keeps its value). */
-export function TextField({ label, value, onSave, multiline, autoFocus, required }: { label: string; value: string; onSave: (v: string) => void; multiline?: boolean; autoFocus?: boolean; required?: string }) {
+/**
+ * A text field; `required` is the message shown when it is left blank (the plan keeps its value). `nameOf`: it is this
+ * task's name box, so a list or a table pasted into it goes into the plan (§7.15).
+ */
+export function TextField({ label, value, onSave, multiline, autoFocus, required, nameOf }: { label: string; value: string; onSave: (v: string) => void; multiline?: boolean; autoFocus?: boolean; required?: string; nameOf?: number }) {
   const draft = useDraft(value, onSave, { check: (text) => (required && text.trim() === '' ? required : null) });
   return multiline ? (
     <textarea className="drawer-input" aria-label={label} rows={3} {...draft} />
   ) : (
-    <input className="drawer-input drawer-title" aria-label={label} autoFocus={autoFocus} onFocus={(e) => autoFocus && e.target.select()} {...draft} />
+    <input className="drawer-input drawer-title" aria-label={label} data-task-name={nameOf} autoFocus={autoFocus} onFocus={(e) => autoFocus && e.target.select()} {...draft} />
   );
 }
 
@@ -84,8 +87,8 @@ export function DateField({
   linked?: boolean;
   required?: string;
   half?: 'afternoon' | 'midday';
-  /** An hours plan (§7.9): a date and a time. */
-  dateTime?: boolean;
+  /** An hours plan (§7.9): a date and a time; this is the time of a date pasted without one (§7.15), `08:00`. */
+  dateTime?: string;
 }) {
   const draft = useDraft(value ?? '', onSave, { check: (text, el) => dateProblem(text.slice(0, 10), el instanceof HTMLInputElement && el.validity.badInput, required) });
   return (
@@ -100,7 +103,7 @@ export function DateField({
           {value ? (value.length > 10 ? `${formatDate(value.slice(0, 10))} ${value.slice(11)}` : formatDate(value)) : '—'}
         </span>
       ) : dateTime ? (
-        <input type="datetime-local" className="drawer-input" min={`${PLAN_DATE_MIN}T00:00`} max={`${PLAN_DATE_MAX}T23:59`} data-empty={draft.value === '' ? '' : undefined} {...draft} />
+        <input type="datetime-local" className="drawer-input" data-time={dateTime} min={`${PLAN_DATE_MIN}T00:00`} max={`${PLAN_DATE_MAX}T23:59`} data-empty={draft.value === '' ? '' : undefined} {...draft} />
       ) : (
         <input type="date" className="drawer-input" min={PLAN_DATE_MIN} max={PLAN_DATE_MAX} data-empty={draft.value === '' ? '' : undefined} {...draft} />
       )}

@@ -76,9 +76,10 @@ export interface Parsed<T> {
   buddhist?: boolean;
 }
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const THAI_MONTHS = ['มค', 'กพ', 'มีค', 'เมย', 'พค', 'มิย', 'กค', 'สค', 'กย', 'ตค', 'พย', 'ธค']; // ม.ค. … ธ.ค. without dots
-const THAI_MONTH_NAMES = [
+/** Month names, January first: English by its first three letters, Thai short (without dots) and in full. */
+export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export const THAI_MONTHS = ['มค', 'กพ', 'มีค', 'เมย', 'พค', 'มิย', 'กค', 'สค', 'กย', 'ตค', 'พย', 'ธค']; // ม.ค. … ธ.ค. without dots
+export const THAI_MONTH_NAMES = [
   'มกราคม',
   'กุมภาพันธ์',
   'มีนาคม',
@@ -99,8 +100,8 @@ const FIRST_PLAN_DAY = Date.UTC(1950, 0, 1);
 const MS_PER_DAY = 86_400_000;
 
 /** Thai users type Buddhist-era (พ.ศ.) years: 2493–2742 is 1950–2199 + 543, so no accepted year is ever reread. */
-const BE_OFFSET = 543;
-const isBuddhistYear = (y: number) => y >= 1950 + BE_OFFSET && y <= 2199 + BE_OFFSET;
+export const BE_OFFSET = 543;
+export const isBuddhistYear = (y: number) => y >= 1950 + BE_OFFSET && y <= 2199 + BE_OFFSET;
 
 const iso = (y: number, m: number, d: number) =>
   `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;

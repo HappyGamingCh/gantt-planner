@@ -1,11 +1,10 @@
-// Print Gantt layout (SPEC §9.4): the paper, rows per page, the table's columns at print widths with the text the grid
-// shows, and the assignees in the legend. Pure functions, so pagination and columns are tested without a browser.
+// Print Gantt layout (SPEC §9.4): the paper, rows per page, the table's columns at print widths (their texts are
+// common/cellText.ts's), and the assignees in the legend. Pure functions, so pagination and columns are tested without a browser.
 import { TIMELINE_HEIGHT, type ColumnKey, type Paper } from '../../config';
 import type { Project } from '../../engine/types';
 import { assigneeKey, type AssigneeInfo, type Row } from '../../store/selectors';
-import { formatDays, formatVariance, unitOf } from '../common/format';
-import { STATUS_LABEL, STATUS_SLUG } from '../common/status';
-import { dateText, visibleColumns, type Column } from '../grid/columns';
+import { STATUS_SLUG } from '../common/status';
+import { visibleColumns, type Column } from '../grid/columns';
 
 /** CSS px for a length in mm (96 px per inch, as the browser prints). */
 const mm = (n: number) => (n * 96) / 25.4;
@@ -91,48 +90,6 @@ export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'],
 
 /** Width a time adds to a printed date column (` 13:00`). */
 const PRINT_TIME_EXTRA = 28;
-
-/** A cell's text as the grid shows it, on one line. */
-export function cellText(key: ColumnKey, row: Row): string {
-  const { task, r } = row;
-  const unit = unitOf(r);
-  switch (key) {
-    case 'assigned':
-      return task.assigned.join(', ');
-    case 'duration':
-      return formatDays(r.plannedDuration, unit);
-    case 'start':
-      return dateText(row, r.plannedStart, r.plannedStartTime, 'start');
-    case 'finish':
-      return dateText(row, r.plannedFinish, r.plannedFinishTime, 'finish');
-    case 'predecessors':
-      return r.predecessorsText;
-    case 'successors':
-      return r.successorsText;
-    case 'progress':
-      return `${r.progress}%`;
-    case 'actualStart':
-      return dateText(row, r.actualStart, r.actualStartTime, 'start');
-    case 'actualFinish':
-      return dateText(row, task.actualFinish, r.actualFinishTime, 'finish');
-    case 'actualDuration':
-      return r.actualDuration === undefined ? '' : formatDays(r.actualDuration, unit);
-    case 'forecastStart':
-      return r.status === 'Cancelled' ? '' : dateText(row, r.forecastStart, r.forecastStartTime, 'start'); // no forecast (§5.13)
-    case 'forecastFinish':
-      return r.status === 'Cancelled' ? '' : dateText(row, r.forecastFinish, r.forecastFinishTime, 'finish');
-    case 'variance':
-      return formatVariance(r.variance, unit);
-    case 'status':
-      return STATUS_LABEL[r.status];
-    case 'critical':
-      return r.critical ? 'Yes' : '';
-    case 'remarks':
-      return task.remarks.replace(/\s*\n\s*/g, ' ');
-    case 'scope':
-      return r.scope ?? '';
-  }
-}
 
 /** A cell's colour, as in the grid: a later forecast and variance in red, earlier in green, Status in its colour. */
 export function cellTone(key: ColumnKey, { r }: Row): string | undefined {

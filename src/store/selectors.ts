@@ -111,10 +111,15 @@ export function shownRows(rows: readonly Row[], filters: Filters, pinned: readon
   return rows.filter((row) => shown.has(row.task.id) && !above(row.task.id).some((a) => collapsed.includes(a)));
 }
 
+/** The rows the grid shows, top to bottom: Copy and Paste go by these (§7.6). */
+export function shownIds(s: Pick<State, 'plan' | 'result' | 'filters' | 'pinned' | 'collapsed'>): number[] {
+  return s.plan && s.result ? shownRows(rowsOf(s.plan, s.result), s.filters, s.pinned, s.collapsed).map((row) => row.task.id) : [];
+}
+
 /** The selected tasks that are shown, in selection order: Delete, Link, Unlink, Move and Add act on these only. */
-export function shownSelection(s: Pick<State, 'plan' | 'result' | 'filters' | 'pinned' | 'selection'>): number[] {
-  if (!s.plan || !s.result || !isFiltering(s.filters) || s.selection.length === 0) return s.selection;
-  const shown = new Set(shownRows(rowsOf(s.plan, s.result), s.filters, s.pinned).map((row) => row.task.id));
+export function shownSelection(s: Pick<State, 'plan' | 'result' | 'filters' | 'pinned' | 'collapsed' | 'selection'>): number[] {
+  if (s.selection.length === 0 || (!isFiltering(s.filters) && s.collapsed.length === 0)) return s.selection;
+  const shown = new Set(shownIds(s));
   return s.selection.filter((id) => shown.has(id));
 }
 

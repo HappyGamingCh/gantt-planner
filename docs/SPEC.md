@@ -686,7 +686,7 @@ New file default: Plan mode. The sample opens in Track mode.
 +---------------------------------------------+--------------------------------------------------+
                                                   Double-click a row -> Task drawer slides in (right)
 ```
-- Grid (left) and Gantt (right) share vertical scroll. The grid opens wide enough for its visible columns, up to 60 % of the window (320–900 px). A splitter between them is draggable (←/→ when focused) and sets the width for the current mode; double-click it (or press Enter on it) to fit the columns again.
+- Grid (left) and Gantt (right) share vertical scroll. The grid opens wide enough for its visible columns, up to 60 % of the window (320–900 px). A splitter between them is draggable (←/→ when focused) and sets the width for the current mode; double-click it (or press Enter on it) to fit the columns again. What the Task column was widened by (§7.7) is added to that width in both modes, so the other columns show as much as before; the pane still leaves the Gantt 200 px.
 - The KPI strip can be collapsed to a single line with the chevron at its right edge: each card keeps its label, value and state chip ("N late", the Finish chip); captions and mini bars are hidden. Expanded by default; remembered in preferences (`kpiCollapsed`). The report always shows the full cards.
 - The header is a fixed 60 px (`--header-h`), so the strip below it never moves. In Plan mode the grid header row and the Gantt timeline header use `--plan-wash` instead of `--surface-2` (`--head-bg`).
 - Drawer slides over the Gantt side only; the grid stays visible.
@@ -725,7 +725,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - **Outdent / Indent** (ghost icon buttons, both modes; enabled with a selection; Alt+Shift+← / Alt+Shift+→): move the selected rows one Level up / down, a major task with its tasks (§8). **Outline** menu (icon, both modes): Group selected tasks (a new major task "New group" above them, its name ready to type), Ungroup (the selected major task goes and its tasks move up a Level), Collapse all, Expand all.
 - **Zoom**: Day · Week · Month · Fit (segmented).
 - **Search** (`/` focuses): filters by task name, assignee or ID (`12` or `#12`, exact).
-- **Selection under search and filters**: Delete, Link, Unlink, Move up/down and Add task act only on selected rows that are shown; changing the search or filters drops hidden rows from the selection; Move jumps over hidden rows. A task just added, or jumped to from the Issues panel or the drawer's Successors, stays shown (and is scrolled into view) until the search or filters change. Assignee chips show the name as written.
+- **Selection under search and filters**: Delete, Link, Unlink, Move up/down, Add task, Copy and Paste (§7.15) act only on selected rows that are shown; changing the search or filters drops hidden rows from the selection, and rows inside a collapsed major task don't count as selected; Move jumps over hidden rows. A task just added, or jumped to from the Issues panel or the drawer's Successors, stays shown (and is scrolled into view) until the search or filters change. Assignee chips show the name as written.
 - **Filter** popover: Status (checkboxes, any of; Late first), Scope (checkboxes, any of: Original plan, Addition, Cancelled — e.g. tick the first two to hide cancelled tasks), Assignee (multi-select). A cancelled task matches no Status. Active filters appear as removable chips under the toolbar. The KPI strip's "N late" sets or clears Status = Late. A status chip states its split when milestones match it too — "Late · 3 tasks, 1 milestone" (counted over the rows all filters match; just "Late" when no milestone does) — because the KPI strip counts tasks only (§7.5), so "3 late" and the 4 rows it shows agree.
 - **Columns** popover: toggle optional columns per mode.
 - **Density** (icon): compact / default / comfortable.
@@ -737,7 +737,7 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - Row height `--row-h`. Hover: `--surface-2`, on the grid row and its Gantt lane together. Selected: `--selected` + 2 px accent bar on the left; on a selected row the In progress pill and the New tag sit on white so they keep their shape. Cells that can be typed in show a hairline box on hover. Multi-select: Ctrl/Shift + click, or Shift+↑/↓ from the active cell.
 - **Cells**
   - ID: 12px `--text-3`, right-aligned. IDs, durations, dates, progress and variance use tabular figures.
-  - Task: single line, ellipsis, full name in tooltip; the column takes any spare grid width (at least 200 px). Late tasks show a small red dot before the name; a task added in Track mode this session shows the tag "New" after the name, never cut by the ellipsis.
+  - Task: single line, ellipsis, full name in tooltip; the column takes any spare grid width (at least 200 px, or the width it was given, below). Late tasks show a small red dot before the name; a task added in Track mode this session shows the tag "New" after the name, never cut by the ellipsis.
   - Assigned: chips — Person = circular avatar with initials (first letters of the first two words; Thai skips the leading vowels เ แ โ ใ ไ): white on the resource colour darkened 20 %, or dark text on the plain colour when that colour is too light for 4.5:1; Team/Contractor = neutral rounded tag (white, `--border`) with an 8 px square swatch in the resource colour, then the short name. Show up to 2 chips that fit whole, then `+N`; only a lone first chip may end with "…"; the tooltip lists every name.
   - Progress: 4 px mini bar (status color on a `--surface-3` track) + `%`; the bars of all rows end at the same place.
   - Status: pill with soft background + strong text and a faint ring in its own colour (Completed / In progress / Late / Not started).
@@ -758,8 +758,9 @@ Equal-width cards (5 in Track mode, 6 compact cards in Plan mode), separated by 
 - **Keyboard outside editing**: arrows move the active cell; Tab / Shift+Tab move along the row and leave the grid after the last / before the first column; Esc (no drawer or panel open) clears the active cell; Delete / Backspace clear the active cell (§7.12). Focus stays on the grid, which points screen readers at the active cell (`aria-activedescendant`). Opening a file (Open, Reopen, drop, Try sample, Reload file) or creating a plan starts the grid afresh: no active cell and no open editor, and the grid and the Gantt scrolled to the first row (the grid also to its first column; the Gantt's horizontal position is §7.8's "on load").
 - Read-only cells in the current mode show grey text (`--text-2`, like calculated cells) and a not-allowed cursor; trying to edit shows a toast "Switch to Plan mode to change the baseline."
 - **Outline (§5.12):** while the plan has a major task, every Task cell is indented 16 px per Level below 1 behind a 16 px slot; a major task shows ▸ / ▾ in the slot (click collapses / expands it; Alt+Shift+− / Alt+Shift+= on the active row's major task), its name in semibold and the number of its leaf tasks after the name in `--text-3`, on a `--summary-band` row (and Gantt lane); the hover and selected bands still show over it. Its cells other than Task and Remarks are calculated (grey, tooltip "Calculated from its tasks"). A collapsed major task hides its rows in the grid and the Gantt; collapsing is the view's, not the file's (opening a file expands everything). With a search or filter on, a shown task brings its major tasks along (their roll-up still covers all their tasks), and a major task whose name matches the search shows all its tasks.
+- **Task column width:** the right edge of the Task heading is a handle (the only column that has one): drag it, or press ←/→ on it (24 px), to make the column 200–800 px wide; double-click it (or press Enter on it) to fit the longest name shown. The drag starts from the width on screen, and the grid pane grows and shrinks with it (§7.3). One width for both modes, kept in the preferences (§7.13). When the window is too small, the column is drawn narrower, so 160 px of the other columns stay in view (or what they had without the widening); its saved width stays. Print Gantt keeps its own widths (§9.4).
 - **Move rows by dragging:** press and hold a row for 0.4 s, or drag the grip that appears left of the ID on hover, then drag up or down. A 2 px `--accent` line shows where the row will go, indented to the Level it will get; moving the pointer left or right chooses among the Levels the place allows (from the row below's Level to the row above's, or one deeper when the row above is an expanded major task). A major task moves with its tasks and can't be dropped inside itself. Near the top or bottom of the grid it scrolls. Esc cancels; the drop is one undo step. Not while a search or filter is on (toast "Clear the search and filters to move rows by dragging").
-- **No tasks** (blank template, every task deleted, no `Tasks` sheet): the grid pane shows "No tasks yet" with **Add task** and "or press Ctrl+Enter. You can also fill the Tasks sheet in Excel and open the file again." in Plan mode, or **Switch to Plan mode** in Track mode. When the reader reported `W_NO_TASKS_SHEET`, its message comes first with an "Open another file" link. With tasks hidden by search or filters the grid says "No task matches the search or filters." instead.
+- **No tasks** (blank template, every task deleted, no `Tasks` sheet): the grid pane shows "No tasks yet" with **Add task** and "or press Ctrl+Enter, or copy activities in Excel and press Ctrl+V. You can also fill the Tasks sheet in Excel and open the file again." in Plan mode, or **Switch to Plan mode** in Track mode. When the reader reported `W_NO_TASKS_SHEET`, its message comes first with an "Open another file" link. With tasks hidden by search or filters the grid says "No task matches the search or filters." instead.
 
 ### 7.8 Gantt (custom SVG)
 - **Scale:** Day = 32 px/day · Week = 12 px/day · Month = 4 px/day · Fit = choose the largest scale that fits the visible width (min Month, max Day). Range = earliest date − 3 working days → latest date + 5 working days, with SD counted as one of the dates. Default zoom: Fit.
@@ -839,8 +840,8 @@ Centered card on `--bg` (a faint accent wash at the top of the page), inside a d
 - **Load report** (after Open, if any change/issue): a toast "Filled 23 values · corrected 2 · 3 warnings" with **Review**. Review opens the Issues panel. When the tasks weren't found (`W_NO_TASKS_SHEET`, `E_NO_TASK_HEADER`), the toast shows that message instead of the counts, and Review opens Problems.
 - **Opening a file** over an open plan: a scrim with a card reading "Opening {file}…" covers the app from the moment the file is chosen until it is shown; it takes no clicks or keys (the plan under it is about to be replaced): the app's shortcuts don't run, and neither do the browser's Ctrl/⌘ ones (Save page as, Open file, Print).
 - **Issues panel** (right sheet, same width as drawer): tabs **Problems** (errors, then warnings, under "Errors · n" / "Warnings · n" headings; each row shows a severity icon, the catalog message and the task's "#id · name" under it, with its Quick fix button; click jumps to the task; information items sit last in a closed "Notes" group; the tab count equals the header badge) and **Changes** (grouped by field: "Planned Finish ×12, Successors ×9, …", expandable rows `#7 Planned Start: 3 Nov → 5 Nov · Driven by predecessors`). ←/→ move between the tabs. A quick fix shows a toast with Undo. Tabs are underlined; counts are small pills; each problem is a card with a severity-coloured left rule.
-- **Toasts**: bottom-center, auto-hide 4 s (paused while the pointer or focus is on the toast; Esc on it dismisses it), with Undo where relevant ("Task deleted · Undo"). Screen readers announce every toast through a polite live region that is always on the page.
-- **Dialogs**: only for destructive or file-level actions (delete with dependents, conflicts, locked file, mode switch confirm, renumber).
+- **Toasts**: bottom-center, auto-hide 4 s, longer for a message over 60 characters (1 s for every 20 more, at most 12 s in all; paused while the pointer or focus is on the toast; Esc on it dismisses it), with Undo where relevant ("Task deleted · Undo"). Screen readers announce every toast through a polite live region that is always on the page.
+- **Dialogs**: only for destructive or file-level actions (delete with dependents, conflicts, locked file, mode switch confirm, renumber), and for a table pasted from outside the app (§7.15), whose columns are matched and checked before anything is added.
 - **Unsaved guard**: `beforeunload` prompt when dirty.
 
 ### 7.12 Keyboard shortcuts
@@ -852,6 +853,8 @@ Centered card on `--bg` (a faint accent wash at the top of the page), inside a d
 | Ctrl+P | Print Gantt (§9.4); in the report and in Print Gantt, the browser's Print |
 | Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) | Undo / Redo |
 | Ctrl+Enter | Add task below selection |
+| Ctrl+C | Copy the active cell; with several rows selected, that column of them; on the ID, the selected tasks (§7.15) |
+| Ctrl+V | Paste into the active cell and the cells below it, or add activities copied from Excel as new tasks (§7.15) |
 | Delete / Backspace | Clear the active cell (a calculated or required cell shows a toast instead). Delete on the ID cell, with several rows selected, with no active cell (after Esc), or when the grid doesn't have the focus (e.g. after clicking a Gantt bar): delete selected tasks (confirm when other tasks depend on them) |
 | Ctrl+Delete | Delete selected tasks (confirm when other tasks depend on them) |
 | Alt+↑ / Alt+↓ | Move selected task up / down among the tasks of its major task (a major task with its tasks) |
@@ -866,12 +869,12 @@ Centered card on `--bg` (a faint accent wash at the top of the page), inside a d
 | Esc | Close the drawer, Issues panel, popover or menu; cancel edit; clear the active cell; in the report or Print Gantt, back to the main view |
 | ? | Show shortcuts |
 
-Ctrl+letter shortcuts match the physical key when the keyboard layout is not Latin (Thai: Ctrl+ห is Ctrl+S); `/` and `?` match the character typed. Ctrl+S, Ctrl+Shift+S, Ctrl+O and Ctrl+P first finish the edit in progress (popover editors included); while a form or confirmation dialog is open they do nothing (Ctrl+P: while any dialog is open). The other shortcuts don't run while any dialog is open or a field has the focus; in the report and Print Gantt views only Esc, the file shortcuts and the browser's Ctrl+P work.
+Ctrl+letter shortcuts match the physical key when the keyboard layout is not Latin (Thai: Ctrl+ห is Ctrl+S); `/` and `?` match the character typed. Ctrl+S, Ctrl+Shift+S, Ctrl+O and Ctrl+P first finish the edit in progress (popover editors included); while a form or confirmation dialog is open they do nothing (Ctrl+P: while any dialog is open). The other shortcuts don't run while any dialog is open or a field has the focus (Ctrl+C and Ctrl+V are then the field's own, §7.15); in the report and Print Gantt views only Esc, the file shortcuts and the browser's Ctrl+P work.
 
 The overlay (`?`) lists this table plus the mouse gestures. Keys that work only inside an editor are in §7.7 and not in the overlay: Alt+Enter / Shift+Enter (new line in a Remark) and the popover keys.
 
 ### 7.13 Persisted UI preferences (localStorage, try/catch)
-One key, `gantt-planner:prefs`: zoom, grid width per mode (or "fit the columns"), density, visible columns per mode, color-by, critical path on/off, KPI strip collapsed, the report options — sections on/off (Gantt appendix included) and the look-ahead window (days; a saved weeks value falls back to 7) — and the Print Gantt paper (A4 / A3). "Prepared by" is not stored (§9.1, §9.4). Where storage is unavailable the defaults are used. **Never** store project data in localStorage.
+One key, `gantt-planner:prefs`: zoom, grid width per mode (or "fit the columns"), Task column width, density, visible columns per mode, color-by, critical path on/off, KPI strip collapsed, the report options — sections on/off (Gantt appendix included) and the look-ahead window (days; a saved weeks value falls back to 7) — and the Print Gantt paper (A4 / A3). "Prepared by" is not stored (§9.1, §9.4). Where storage is unavailable the defaults are used. **Never** store project data in localStorage.
 
 
 ### 7.14 Settings (More › Project settings…, Calendar…, Resources…)
@@ -884,6 +887,77 @@ One dialog, "Settings", with three tabs — **General**, **Calendar**, **Resourc
   - When the Holidays sheet can't be written (§4.5) the list is read-only, with the note "This file's Holidays sheet has no Date header in row 1, so its dates can't be read or changed here. Fix the header in Excel and open the file again."
 - **Resources:** every assignee — the Resources sheet's order, then names used on tasks but not listed yet — with Name, Type (blank, Person, Team, Contractor), Color (a swatch that opens the resource palette, §7.2, and a custom color), the number of tasks that use it, and a remove button. Remove is disabled while tasks use the name ("Used by 3 tasks: remove it from them first"). **Add resource** adds a row at the end and puts the cursor in its name. A name is required, unique (any case) and has no `,` or `;` (they separate names in Assigned): Apply refuses an invalid name, says why under the field and focuses it. When the Resources sheet has no Name header (§4.4) the list is read-only, with a note saying so.
 - **Apply:** renaming a resource renames it on every task that has it (any case). A resource without a color of its own keeps the color it had when a resource above it is removed (the palette goes by position, §7.2): that color becomes its own and is written to its Color cell. A calendar change recalculates the plan: when planned dates move (Plan mode, or tasks added this session in Track mode), the toast "Plan recalculated — N tasks moved" · **Review** opens the Changes list, as a switch to Plan mode does (§6, §7.11).
+
+### 7.15 Copy and paste
+Ctrl+C and Ctrl+V work on the grid through the system clipboard, as plain text, so cells and activities go from row to row, from plan to plan, and between the app and Excel. They act in the main view while no dialog, menu, editor or popover is open and the focus isn't in a field, the drawer or the Issues panel; a text field keeps the browser's own copy and paste, and text selected on the page outside the grid is copied as usual. Every paste is one undo step, with one toast that has **Undo**.
+
+**Date boxes** (a cell being edited, the drawer, the header, the dialogs): the browsers ignore the keys in them, so the app copies the box's date (`2026-11-02`, or with its time) and pastes one date into it, read as below. A date without a time takes the start of the working day in an hours plan's start box, its end in a finish box.
+
+**Copy.** The active cell decides, wherever the focus is; only rows the grid shows count.
+- On the ID, on Task with several rows selected, or with no active cell: **the selected tasks**. A collapsed major task brings its tasks (with a search or filter on, those that match).
+- On another column with several rows selected: **that column's values**, one per line. Otherwise **the one cell**.
+- A cell's text is what Save writes (§4.8): dates as `2026-11-02` (`2026-11-02 12:00` for an afternoon start or a midday finish; an hours plan's with their time), progress as `50%`. As in Excel, a value with a line break is put in quotation marks (so is one that starts with one), and several rows end in a line break each.
+- Tasks are a table with a heading row, in the Tasks sheet's words: ID, Level (with major tasks), Task, Assigned, Predecessors, Planned Start, Planned Duration (d) or (h), Planned Finish, Progress (%), Actual Start, Actual Finish, Remarks, and the plan's own columns. The app also remembers the tasks themselves until another file is opened, the IDs are renumbered or the duration unit changes: pasted in the same plan, they need no dialog.
+- A toast says what was copied: "Copied: 02 Nov 26", "Start of 5 tasks copied", "5 tasks copied"; for a Task cell it adds "To copy the whole task, click its ID". An empty cell empties the clipboard ("The cell is empty"), so the next Ctrl+V can't bring back something older.
+- **Ctrl+X** copies and takes nothing away. Its toast says so, and for tasks how to move them (hold and drag, or Alt+↑/↓: they keep their progress and links).
+
+**Paste: what it does** depends on the clipboard and the active cell.
+
+| Clipboard | Active cell | Result |
+|---|---|---|
+| One column | Any but ID and Task | The values go into the cells |
+| One value | Task | The active task is renamed |
+| One column | ID, none; or Task with several values | One new task per value, named so |
+| A table (two columns or more with values) | Any | New tasks: at once when they were copied in this plan, otherwise through the Paste dialog |
+
+A table or a list never changes tasks already in the plan. With the focus in a task's name box (as after + Add task), a list or a table is pasted as on that task's Task cell instead of into the box. Nothing is pasted, and a toast says why, when the clipboard has no text ("Nothing to paste: copy the cells again"), when it has more than 500 rows with values ("612 rows: at most 500 can be pasted at once"), when dates or numbers alone would become tasks ("Click the cell to paste into, then press Ctrl+V") and when a table has no text column ("No task names in the copied cells. To fill tasks already in the plan, copy one column at a time").
+
+**Paste into cells**
+- The first value goes to the first row, the second to the second, and so on: with several rows selected, those rows from top to bottom; otherwise the active row and the rows shown below it. **One value fills every selected row.** A blank value (or a lone dash) leaves its cell as it is. A value that can't be read, or that the cell refuses, is skipped and still uses up its row.
+- A value is accepted or refused exactly as when it is typed, row by row: locks (§6, §8), ranges, and what follows from it (Progress sets the actual dates, and so on). Planned Finish values are applied predecessors first, because a duration counts from the start the links give. A Predecessors value is skipped when the editor would warn about it: notation, an unknown ID, a major task, the task itself, a circle.
+- Assigned replaces the names in the cell; it is split at `,` and `;` and takes a matching resource's spelling. In Progress, values without any `%`, none above 1 and at least one between 0 and 1, are fractions (0.25 = 25 %).
+- A heading on top of the values is dropped when it names that column (below) and isn't an assignee or a resource of the plan. If the first value then can't be read as a date, duration, progress or predecessors, nothing is pasted ("“TBA” is not a date: copy from the first date down"), because the rows could be one off; when none can be read, the toast says so.
+- Status, Forecast and the other calculated columns, and Scope ("Set Scope in the task details"), refuse a paste.
+- The toast names the column, the number of cells and the first and last date as read, in an hours plan with their times ("Start of 5 tasks set: 02 Nov 26 to 06 Nov 26"), then what the rules changed besides (a cleared date first, with the date it was), then the values skipped with their reason and those left over below the last row.
+
+**Paste as new tasks**
+- *Place and Level* — §8, Paste tasks. The new rows are selected, scrolled into view and stay shown under a search or filter; the drawer is left as it is.
+- *IDs* are always new. Links between the pasted tasks follow them.
+- *A task copied in the plan* takes its name, Assigned, links, planned dates and duration, Remarks and the plan's own columns — never progress, actual dates or Scope (the toast says "without progress and actual dates" when the original had any). In Track mode, when the earliest copy would start before R (§5.6), all copies move by the same number of working days so that it starts on R, and a link to a task outside the copy that would still start one before R is left out and counted.
+- *A pasted row* takes the columns chosen in the dialog. Without a Start it starts as an added task does (§8), or, when it has a Finish, so that it ends on it; without a Duration it takes the days from Start to Finish, or 1.
+- *An untouched "New task"* right above the place and at its Level is filled by the first new row and keeps its ID. Untouched means: still called so, 1 day, nothing else filled in, no link to it; in Track mode only one added this session.
+
+**Reading dates** (every paste; §4.7 is for files). A date is day, month and year, all numbers or with the month's name (English or Thai, short or in full), with `-` `/` `.` a space or a comma between them; or the month's name first; or `2026-11-02` / `2026/11/02`. A weekday before it and a time after it are allowed; a time means what it means in a cell (§4.7), 0:00 and 12:00 AM no time. Years from 2493 are Buddhist-era; two digits are 20yy or 25yy − 543, whichever is nearer Project Start, and a date without a year is the one nearest Project Start. Dots between numbers need a four-digit year (`1.1.10` is an outline number). Not dates: `Nov-26`, a range, a plain number, `####`, and any date outside 1950–2199.
+- *Day or month first:* one order for the whole paste. A number above 12, or a weekday, settles it; otherwise the day comes first. A date that doesn't fit the order can't be read. The browser's and Windows' language are never used.
+- In every column a lone dash is blank, and an Excel error (`#N/A`, `#REF!` …) or `####` can't be read: it never becomes a task or an assignee.
+
+**Reading a table**
+- *Heading row:* among the first 10 rows, the one with the most known column names that have a fitting value below them, at least two; a neighbouring row with two known names is read with it (Plan / Actual over Start / Finish), each column taking its lowest name. With no such row, the first row is the heading when it has a different word over each of two or more columns of dates or numbers. Rows above the heading are left out, and so is a column with nothing below it.
+- *Known names,* compared without case, spaces, text in parentheses and a final `.` `:` `*`: the Tasks sheet's headers and aliases (§4.3; not Scope), then, best first:
+
+| Column | Names |
+|---|---|
+| Task | Activity, Activity Name, กิจกรรม, Task / Activity / Work / Job Description, Description of Work, Scope of Work, รายละเอียดงาน, รายการงาน, ขั้นตอน, Description, รายการ, รายละเอียด, งาน, Item, Job, Work, Scope |
+| Assigned | Responsible, Responsible Person, Resource Names, RP, Resp, Contractor, ผู้รับผิดชอบ, ผู้รับเหมา, ผู้ดำเนินการ, หน่วยงาน, Crew, Team, ทีม, ทีมงาน |
+| Start | Start Date, Plan Start Date, Planned Start Date, วันที่เริ่ม, วันเริ่ม, วันที่เริ่มต้น, เริ่ม, เริ่มต้น, Begin, From, ตั้งแต่, จาก |
+| Finish | End, End Date, Finish Date, Plan End, Planned End, Planned Finish Date, วันที่สิ้นสุด, วันสิ้นสุด, สิ้นสุด, วันที่แล้วเสร็จ, วันที่เสร็จ, แล้วเสร็จ, Completion Date, Due Date, Until, To, ถึง |
+| Duration | Days, Dur, Original Duration, ระยะเวลา, จำนวนวัน, Hours, Hrs, จำนวนชั่วโมง |
+| No. | ลำดับ, ลำดับที่, ที่, Activity ID, WBS, Item |
+| Remarks | Note, หมายเหตุ |
+
+  A name with no fitting value below it doesn't count, so "Item" is No. over numbers and Task over text; one with nothing but `####` below it does (the dialog then says that its values can't be read). These names are only for pasting: a file is read by §4.3 alone. A heading equal to one of the plan's own columns is that column. Progress, actual and calculated headings are not used.
+- *Without a heading row* the columns are guessed: Start and Finish are the first two columns of dates; Task is the text column with the most different text among those filled in at least half the rows (left of the dates, if any is); Duration is the number column that agrees with the two dates in most rows or, without two dates, the only number column right of Task; Assigned is a text column with a name the plan has. With a heading row only what no heading names is guessed, and only Task, and Start and Finish when neither is named (the first two columns of dates).
+- *Rows:* blank rows are left out. A row whose only text stands left of the Task column (a heading merged across the row) takes it as its name; any other row without a name is left out, and the dialog says how many (for a list, the toast).
+- *Level:* a Level column, or a column of outline numbers left of Task (`1.1.2` is Level 3, `1.0` Level 1). Without either, when a row with only a name comes before a row with values, the dialog offers "Rows with only a name are major tasks", ticked when the list starts with such a row: those rows are the major tasks and the rows after each its tasks.
+- *Duration:* a unit in the cell or in the heading (h, hrs, hours, ชม.; d, days, วัน, and the headings Days, Hours, จำนวนวัน …) is read as in a file (§4.7): 2 days are 16 h in an 8-hour plan; hours can't be read in a days plan. Without a unit the number is in the plan's unit. Duration wins over Finish (§5.4).
+- *Links:* Predecessors count only together with a No. column. A link is kept when it can be read (MS Project's `3FS+2 days` too) and its number stands on exactly one pasted row that isn't a major task; the others are left out and counted.
+
+**Paste dialog** ("Paste tasks", wide). Enter adds, Esc cancels.
+- Lines above the table, each when it applies: where the tasks go ("They go below 7 · Install scaffolding" / "inside 4 · …" / "at the end"); the first and last date with four-digit years — amber when one is before Project Start, more than a year from it or, in Track mode, before R ("5 will show as Late until you enter progress"); cells that can't be read (red); starts that differ from the pasted ones because of links or non-working days; finishes that differ because Duration is used; new assignees; names already in the plan; rows and links left out.
+- Above the table: "Column names in row 3" (a check box; without a heading row it is off and speaks of the first row with values), "Rows with only a name are major tasks", and, only when a date reads both ways and nothing settles the order or when the dates contradict each other, the choice of order on a pasted example ("11/2/2026 is 11 Feb 2026 / 2 Nov 2026").
+- The table shows the pasted columns, each under a drop-down: Task, Assigned, Start, Duration, Finish, Remarks, Level, No. (for links), Predecessors, the plan's own columns, Don't use. Choosing a column for one takes it from the other. The cells show what the tasks will get: dates as the plan will calculate them, amber after the pasted value where the two differ ("13 Nov → 11 Nov 26"), red where it can't be read ("TBA → 02 Nov 26"), grey where nothing was pasted; durations with their unit; major tasks bold and their tasks indented. A column that isn't used is grey, as pasted.
+- **Add 12 tasks** has the focus. While no column is Task it is off, the line says "No task names…" and the first drop-down has the focus.
+
 ---
 
 ## 8. Editing behaviour (business rules in the UI)
@@ -900,6 +974,8 @@ One dialog, "Settings", with three tabs — **General**, **Calendar**, **Resourc
 | Ungroup | Outline menu, on a selected major task: the row goes and its tasks move up one Level |
 | Delete a major task | Deletes it with all its tasks; always confirms: "Delete Arch Panel and its 5 tasks?" |
 | Add task with major tasks | Below the selected row at its Level; on an expanded major task, as its first task; on a collapsed one, after its tasks at its Level |
+| Paste cells | §7.15: each value as if typed in its cell, locks included; one undo step for the paste |
+| Paste tasks | §7.15. **Place:** counted from the lowest selected row shown; with none, the end. (1) That row is a copied major task or inside one: after that group (the outermost one copied), at its Level. (2) The first new row is a major task and that row an expanded major task: after its tasks, at its Level. (3) Otherwise as Add task: below the row, as the first task of an expanded major task, after the tasks of a collapsed one. **Levels:** the first new row gets the Level of its place; every other one goes one Level below the nearest new row above it that had a smaller Level, or, with none, gets the Level of the place; 8 at most. A pasted row without a Level takes the one of the row below it, else above it, as in a file (§4.7). A paste never changes the Level or the major task of a row already in the plan. When neither the plan nor the paste has major tasks, Level stays blank |
 | Renumber IDs | Plan mode, More menu. Renumber 1..n in row order and rewrite all predecessor references, SF ones included (their ID only; the rest stays as typed). Confirm first. Refused (toast "Fix the predecessors of tasks 30, 40 first — Renumber would change what they point to" · **Review**) while a predecessor names an ID no task has, or unreadable predecessor text holds a number. The drawer, selection, Changes and Problems rows follow their tasks, also through undo and redo |
 | Link / Unlink | See §7.6. Link rejects any link that would create a cycle (toast) |
 | Change Duration Unit (Plan mode, Settings › General) | Converts every duration, lag and planned time as §5.14, recomputes, one undo step with the rest of Settings; Changes lists every converted value. Track mode: read-only |
@@ -1010,12 +1086,14 @@ gantt-planner/
       status.ts  progress.ts  scurve.ts  critical.ts  issues.ts  compute.ts  types.ts
     excel/
       exceljs.ts  schema.ts  read.ts  write.ts  template.ts  readme.ts
+      clipboardText.ts  pastedDates.ts  pastedTable.ts   text copied from Excel (§7.15)
     io/
       fileAccess.ts  recent.ts  download.ts
     store/
-      store.ts  undo.ts  selectors.ts
+      store.ts  undo.ts  selectors.ts  edit.ts  insert.ts
+      paste.ts  pasteCells.ts  pasteTasks.ts             where a paste goes, and what it does (§7.15)
     ui/
-      header/  kpi/  toolbar/  grid/  gantt/  drawer/  issues/  report/  print/  empty/  common/
+      header/  kpi/  toolbar/  grid/  gantt/  drawer/  issues/  report/  print/  paste/  settings/  empty/  common/
     styles/
       tokens.css  base.css
     sample/
@@ -1154,6 +1232,7 @@ export interface ComputeResult {
   - FF links: a lag and a lead, half days, from a start milestone and an end milestone, into a milestone (as FS), FF with FS on one task (the later wins), a blank duration, Track-mode frozen, and a plan without FF calculating exactly as before.
   - Half days: the half-day calendar functions; 0.5-day tasks sharing a day, FS/SS with half-day lags, milestones after a midday finish, an afternoon root start, blank duration from a midday finish, Track-mode frozen halves, remaining work rounding (whole vs half), completed variance in days, critical path and S-curve in halves; and a whole-day plan calculating exactly as before.
 - **Excel round-trip (Node, exceljs):** read sample → write → read: data equal; header fills, column widths, freeze panes, data validation and an extra user column/sheet unchanged. Messy fixture: all issues reported, unparseable text preserved. Working Days: every accepted form, unreadable text kept, the field appended to an older file. Holidays and Resources edited in the app: only changed cells written, rows never moved, unreadable rows and sheets without their header left alone, a second save writes nothing new. Half days: 0.5 durations and 12:00 dates read and written back; other times kept; the template's whole-number rule replaced, a user's rule kept.
+- **Copy and paste (§7.15):** the text written and read back (quotation marks, line breaks, blank first and last rows); every date form with both orders, Buddhist-era and missing years; headings, guesses, rows left out, Levels and links over a set of made-up tables as Excel copies them; values into cells row by row with blanks, locks, an unreadable first value and Planned Finish down linked rows; a paste never changes an existing row's Level or major task (every small outline); tasks copied and pasted keep their planned values in days and hours plans; one undo step.
 - **Manual QA:** §15 before closing each milestone that touches UI.
 
 ---
@@ -1220,6 +1299,8 @@ export interface ComputeResult {
 - [ ] Hours plan: Settings › General › Durations in Hours, 8 hours from 08:00 with a 12:00–13:00 break → durations convert; a 3-hour task from 11:00 runs to 15:00; Hour zoom shows the hours, drag by an hour; set the status time; Save and open in Excel: times in the dates, Duration Unit Hours in the Project sheet.
 - [ ] Scope: cancel a task in Track mode → struck through, dashed outline, out of the KPIs and the S-curve, its successor where it was; mark another as Addition; Filter by Scope; the report lists both; Save and open in Excel: the Scope column with its drop-down, Status "Cancelled".
 - [ ] FF: link a task `FF+1` to another → its bar ends a day after the other's, the arrow runs end to end, its Finish is locked (tooltip), and changing its Duration moves its start; Save and open in Excel: Predecessors `3FF+1`.
+- [ ] Copy and paste: copy a Start cell and paste it on another row, then on five selected rows; copy a column of dates in Excel and paste it on a Start cell; copy a few activities with their headings in Excel (name, crew, start, days) and paste them → the dialog shows them under the right columns, Enter adds them; copy two rows by their IDs and paste them; Undo after each.
+- [ ] Task column: drag the right edge of its heading to read a long name, double-click it to fit; the Gantt keeps its place, both modes show the same width, and it is the same after closing and opening the app.
 - [ ] Report prints to PDF cleanly.
 - [ ] Print Gantt: in Plan mode with Color by assignee and the critical path on, a collapsed group and a hidden column, the PDF shows the same colours, rings, red arrows, rows and columns; A3 fits more rows; Track mode prints its bars and status date.
 - [ ] DevTools Network shows zero requests.
@@ -1228,7 +1309,7 @@ export interface ComputeResult {
 ---
 
 ## 16. Future ideas (out of scope for v1)
-Links to and from major tasks · WBS codes · SF links · weighting by manhours · dark mode · multiple baselines · SharePoint/Microsoft Graph for multi-user · export report to PowerPoint · import MS Project XML · resource capacity and over-allocation warnings · hatched "slip" on the part of a late bar past its planned finish (also in Color by assignee and in print).
+Links to and from major tasks · WBS codes · SF links · weighting by manhours · dark mode · multiple baselines · SharePoint/Microsoft Graph for multi-user · export report to PowerPoint · import MS Project XML · resource capacity and over-allocation warnings · pasting a block over several columns of existing tasks · filling merged Excel cells down · moving pasted dates together to a chosen start · resizing other columns · hatched "slip" on the part of a late bar past its planned finish (also in Color by assignee and in print).
 
 ---
 
@@ -1497,3 +1578,16 @@ Claude Code appends decisions made during the build (date · decision · reason)
 - 2026-12-18 · The Hour zoom draws working hours only · An 8-hour day would otherwise be two-thirds empty columns.
 - 2026-12-18 · An hours plan's milestone shows and saves one moment (Start = Finish), and a not-started one is forecast from R's hour rather than the end of R's day · Read literally, "half → hour" left an 11:00 milestone starting at 08:00 and forecast at 17:00 after a predecessor finishing at 11:00; the slot SS successors count from stays the day's start, so the calculation of a days plan and every link rule stay as they were.
 - 2026-12-18 · In an hours plan Save widens a date column narrower than 16 (never narrows one), and a date without a time keeps `dd-mmm-yy` · Excel shows `#####` for a date and time in the template's 12-wide column, and `00:00` on a typed date the app reads as the day's start or end; both would mislead. Widening is the one change to the user's layout, and only where the value couldn't be read otherwise.
+- 2026-12-23 · Copy and paste (owner request: "copy a date to another row", "copy activities from an outside Excel file into the plan"): plain text through the system clipboard, on the browser's `copy` and `paste` events · No permission prompt and no network, works from `file://` and with the Thai keyboard; Excel, mail and other programs read and write the same text.
+- 2026-12-23 · The active cell decides what is copied and where a paste goes: a cell or a column of cells, or whole tasks from the ID · One rule for both keys. Copying five tasks from five selected Start cells would paste back as something other than what was outlined.
+- 2026-12-23 · A pasted value goes to its own row even when others are blank, unreadable or locked, and nothing is pasted when the first value can't be read · Dropping a value would move every date below it one row up, and all of them would still be valid dates.
+- 2026-12-23 · A table or a list only ever adds tasks; one column at a time fills tasks that exist · A second way to overwrite many cells at once would be the easiest way to damage a plan.
+- 2026-12-23 · Every table from outside opens the Paste dialog, also when all of it could be read; tasks copied in the plan don't · Most wrong readings (month first, a duration in hours, last year's dates) look right cell by cell; the dialog shows the result before anything is added, and Enter is enough when it is right.
+- 2026-12-23 · Pasted tasks never bring progress, actual dates or Scope, and their IDs are new · Rows copied from a finished job would arrive 100 % complete. An ID that kept its number could belong to another task here.
+- 2026-12-23 · Heading names for pasting are kept apart from the file's aliases (§4.3) · A user's own column "Contractor" or "Item" in a plan file would otherwise be read, and saved, as Assigned or ID.
+- 2026-12-23 · Dates under headings nobody listed ("Commencement", "Target") are taken for Start and Finish when no heading names either · Left out, a whole schedule would arrive on one day without a word; a wrong guess stands under its drop-down in the dialog.
+- 2026-12-23 · Ctrl+C, Ctrl+X and Ctrl+V also work in date boxes · Checked in Chrome and Edge: their native date inputs do nothing with these keys, so a copied date couldn't go into an open editor.
+- 2026-12-23 · Ctrl+X copies and says how to move tasks · A cut and pasted task would lose its progress, and the links of the tasks after it.
+- 2026-12-23 · Only the Task column can be resized (owner: "only the Task column"), 200–800 px for both modes; the grid pane grows with it · The other columns' values fit their widths. A wider Task column inside the same pane would push the dates out of view.
+- 2026-12-23 · Print Gantt keeps its Task column width · On A4 in Track mode the default columns leave no room; A3 is there for long names.
+- 2026-12-23 · A toast stays longer the longer it is (up to 12 s) · A paste reports what it skipped and why; four seconds are not enough to read it.

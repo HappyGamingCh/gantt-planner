@@ -39,6 +39,11 @@ describe('dialog focus — SPEC §7.11, §10', () => {
     expect(focusedAction([{ label: 'Keep', onClick: noop }])).toBe(-1);
   });
 
+  it('an action that is off can’t be clicked', () => {
+    const html = dialogMarkup(createElement(Dialog, { title: 'Paste tasks', onCancel: noop, actions: [{ label: 'Add tasks', onClick: noop, primary: true, focus: true, disabled: true }], children: null }));
+    expect(html).toContain('<button type="button" class="btn btn-primary" disabled="" data-autofocus="">Add tasks</button>');
+  });
+
   it('marks the focused action in the markup and leaves React autoFocus out (it fires while the dialog is closed)', () => {
     const html = dialogMarkup(
       createElement(Dialog, { title: 'Delete tasks?', onCancel: noop, actions: [{ label: 'Delete', onClick: noop }, cancel], children: 'Their links will be removed.' }),

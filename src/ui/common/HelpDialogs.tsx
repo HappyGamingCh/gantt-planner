@@ -11,13 +11,15 @@ const KEYS: readonly [string[], string][] = [
   [['Ctrl+P'], 'Print Gantt: the grid and Gantt as shown, to print or save as PDF'],
   [['Ctrl+Z'], 'Undo'],
   [['Ctrl+Y', 'Ctrl+Shift+Z'], 'Redo'],
+  [['Ctrl+C'], 'Copy the cell, or on the ID the selected tasks'],
+  [['Ctrl+V'], 'Paste into the cells; activities copied in Excel become new tasks'],
   [['Ctrl+Enter'], 'Add a task below the selection'],
   [['Delete', 'Backspace'], 'Clear the cell'],
   [['Ctrl+Delete'], 'Delete the selected tasks (Delete does too on the ID cell or with several rows selected)'],
   [['Alt+↑', 'Alt+↓'], 'Move the selected task up or down (within its major task)'],
   [['Alt+Shift+→', 'Alt+Shift+←'], 'Indent / outdent the selected rows'],
   [['Alt+Shift+−', 'Alt+Shift+='], "Collapse / expand the selected row's major task"],
-  [['Shift+↑', 'Shift+↓'], 'Select several tasks (for Link, Unlink, Delete)'],
+  [['Shift+↑', 'Shift+↓'], 'Select several tasks'],
   [['Enter', 'F2'], 'Edit the cell (on the ID or a calculated cell: open the task details); Enter again saves and moves down'],
   [['Shift+F2'], 'Open the task details'],
   [['Tab', 'Shift+Tab'], 'Move right or left (saves an edit); at the end of a row, leave the grid'],
@@ -28,17 +30,18 @@ const KEYS: readonly [string[], string][] = [
 ];
 
 const MOUSE: readonly [string, string][] = [
-  ['Ctrl+click, Shift+click', 'Select several tasks'],
+  ['Ctrl+click, Shift+click', 'Select several tasks: to copy, fill with one pasted value, link or delete'],
   ['Double-click the ID, a calculated cell or a bar', 'Open the task details'],
   ['Drag a bar (Plan mode)', 'Move a task that has no predecessors'],
   ["Drag a bar's right end (Plan mode)", 'Change its duration'],
   ['Drag the divider between grid and chart', 'Resize the grid; double-click fits the columns'],
+  ['Drag the right edge of the Task heading', 'Widen the Task column; double-click fits the longest name'],
   ['Hold a row (or drag its grip) and drag up or down', 'Move it; left or right picks its level'],
   ['Click ▸ / ▾ before a major task', 'Collapse or expand it'],
 ];
 
 /**
- * Keys, then Mouse, flowed into two balanced columns, so the list fits a 1280×720 laptop whatever the wording; past
+ * Keys, then Mouse, flowed into balanced columns, so the list fits a 1280×720 laptop whatever the wording; past
  * that, only the list scrolls (title and Close stay).
  */
 export function ShortcutsDialog() {

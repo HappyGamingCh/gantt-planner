@@ -29,8 +29,8 @@ export type EditField =
   | 'remarks';
 
 /**
- * A Planned Start with its half (§5.1): a bar dragged at Day zoom can start a task in the afternoon; an hours plan's
- * with its time (§5.14), from a drag at the Hour zoom.
+ * A planned date with its half (§5.1): a bar dragged at Day zoom can start a task in the afternoon, and a pasted finish
+ * at 12:00 is midday, the end of the morning (§7.15). An hours plan's comes with its time (§5.14).
  */
 export interface HalfDay {
   date: ISODate;
@@ -66,6 +66,27 @@ export function readOnlyReason(field: EditField, task: Task, r: TaskResult | und
 /** A task's FF link sets its finish (§5.4; into a milestone FF works as FS, so a milestone's finish isn't locked). */
 export const finishSetByLink = (r: TaskResult): boolean => r.plannedDuration !== 0 && r.links.some((l) => l.type === 'FF');
 export const FINISH_SET_BY_LINK = 'Set by predecessors — change Duration, or add lag to delay.';
+
+/**
+ * One edit of a field as the user makes it, typed or pasted: the locks, the rules of §8, and the text Excel had in the
+ * cell (setByUser). Without a task nothing changes; the message then says why, or says what the edit did besides.
+ */
+export function applyEdit(task: Task, r: TaskResult | undefined, field: EditField, value: EditValue, plan: Plan): { task?: Task; message?: string } {
+  const reason = readOnlyReason(field, task, r, plan.project.mode);
+  if (reason) return { message: reason };
+  const { patch, message } = editRules(task, r, field, value, plan);
+  return patch ? { task: { ...task, ...patch, ...setByUser(task, patch) }, message } : { message };
+}
+
+/**
+ * A planned field the user sets (cell, drawer, bar drag) stops keeping the text Excel had there (§4.8); a Planned
+ * Finish edit sets the duration. The values settle() derives after every edit don't count.
+ */
+export function setByUser(task: Task, patch: Partial<Task>): Partial<Task> {
+  if (!task.unparsed?.some((f) => f in patch)) return {};
+  const unparsed = task.unparsed.filter((f) => !(f in patch));
+  return { unparsed: unparsed.length > 0 ? unparsed : undefined };
+}
 
 /** The patch one edit makes (§8), with the toast that explains it; no patch with a message = refused. */
 export function editRules(task: Task, r: TaskResult | undefined, field: EditField, value: EditValue, plan: Plan): { patch?: Partial<Task>; message?: string } {
@@ -107,10 +128,10 @@ export function editRules(task: Task, r: TaskResult | undefined, field: EditFiel
       if (!date || !r) return {};
       const cal = planCalendar(plan);
       // §8: a finish before the start is refused (only Duration 0 makes a milestone); otherwise it sets the duration:
-      // to the end of that day, in halves (a task that starts in the afternoon and finishes that day takes 0.5), or to
-      // the hour typed in an hours plan.
+      // to the end of that day, in halves (a task that starts in the afternoon and finishes that day takes 0.5), to its
+      // midday when the value says so, or to the hour typed in an hours plan.
       const start = startSlotOf(cal, r.plannedStart, r.plannedStartPM, r.plannedStartTime);
-      const finish = hours ? finishSlotOf(cal, date, false, time) : cal.endOfDay(cal.slotOf(date));
+      const finish = finishSlotOf(cal, date, isHalfDay(value) && !value.afternoon, time);
       if (date < r.plannedStart || finish < start) return { message: `Finish can't be before the start (${formatDayMonth(r.plannedStart)}) — set Duration to 0 for a milestone` };
       const amount = cal.amountOf(cal.countSlots(start, finish));
       return amount <= maxAmount(cal) ? { patch: { plannedDuration: amount } } : { message: durationMessage(hours?.hoursPerDay) };
