@@ -8,12 +8,14 @@ import {
   nameProblem,
   resourceDrafts,
   sortedHolidays,
+  tasksUsing,
   withoutDraft,
   type ResourceDraft,
   type SettingsDraft,
 } from '../../src/store/settings';
-import { useStore } from '../../src/store/store';
-import { undo } from '../../src/store/undo';
+import { matches, rowsOf } from '../../src/store/selectors';
+import { setFilters, useStore } from '../../src/store/store';
+import { redo, undo } from '../../src/store/undo';
 import { makeTask } from '../engine/helpers';
 import { load, result, small, state, task } from './editHelpers';
 
@@ -49,6 +51,18 @@ describe('resource drafts — SPEC §7.14', () => {
     ]);
   });
 
+  it('"Unassigned" typed as a name is nobody (§5.8)', () => {
+    const plan: Plan = { ...small(), resources: [], tasks: [makeTask(1, { assigned: ['Unassigned', 'Crew A'] })] };
+    expect(resourceDrafts(plan).map((d) => d.name)).toEqual(['Crew A']);
+  });
+
+  it('leaves out a name only a major task’s row has: it isn’t used, and Save adds it nowhere (§4.4)', () => {
+    const plan = withResources();
+    const tasks = [makeTask(9, { level: 1, assigned: ['Site Lead', 'Refracto'] }), ...plan.tasks.map((t) => ({ ...t, level: 2 }))];
+    expect(resourceDrafts({ ...plan, tasks }).map((d) => d.name)).toEqual(['ACME', 'Refracto', 'NewCo']);
+    expect(['ACME', 'Refracto', 'Site Lead'].map((name) => tasksUsing(tasks, name))).toEqual([2, 0, 0]);
+  });
+
   it('removing one keeps the colors shown below it (the palette goes by position)', () => {
     const drafts: ResourceDraft[] = [
       { id: 0, name: 'A' },
@@ -80,6 +94,28 @@ describe('resource drafts — SPEC §7.14', () => {
       'A name can’t contain , or ; (they separate names in Assigned)',
     ]);
   });
+
+  it('a name the file has is never refused, even one that couldn’t be given here; typed here it is', () => {
+    load({ ...small(), resources: [{ name: 'Pump Service Co., Ltd.' }, { name: 'Crew A' }] });
+    const [company, crew] = resourceDrafts(state().plan!) as [ResourceDraft, ResourceDraft];
+    expect([company, crew].map((_, i, all) => nameProblem(all, i))).toEqual([null, null]);
+    expect(apply({ name: 'Pump works' })).toBe(true); // nothing to do with the resources
+    expect(state().plan!.project.name).toBe('Pump works');
+    expect(apply({ resources: [company, { ...crew, name: 'Crew A, Crew B' }] })).toBe(false);
+    expect(apply({ resources: [{ ...company, name: 'Pump Service Co., Limited' }, crew] })).toBe(false);
+  });
+
+  it('of two equal names, the one given here has the problem, wherever it stands', () => {
+    const problemsOf = (...rows: [name: string, original?: string][]) => {
+      const drafts: ResourceDraft[] = rows.map(([name, original], id) => ({ id, name, ...(original === undefined ? {} : { original }) }));
+      return drafts.map((_, i) => nameProblem(drafts, i));
+    };
+    const taken = 'Another resource has this name';
+    expect(problemsOf(['Crew B', 'Crew A'], ['Crew B', 'Crew B'])).toEqual([taken, null]); // renamed to a name further down
+    expect(problemsOf(['Crew B', 'Crew B'], ['crew b'])).toEqual([null, taken]); // added
+    expect(problemsOf(['Crew C', 'Crew A'], ['Crew C', 'Crew B'])).toEqual([null, taken]); // both given here: the later one
+    expect(problemsOf(['Crew B', 'Crew A'], ['Crew A', 'Crew B'])).toEqual([null, null]); // swapped
+  });
 });
 
 describe('holiday drafts — SPEC §7.14', () => {
@@ -106,6 +142,7 @@ describe('holiday drafts — SPEC §7.14', () => {
     expect(addHolidays(list, '2026-12-10', '2026-12-01', '').message).toBe('The end date is before the start date');
     expect(addHolidays(list, '2026-01-01', '2027-01-02', '').message).toBe('Add at most 366 days at a time');
     expect(addHolidays(list, '0026-12-01', '', '').message).toBe('Enter a date between 1950 and 2199');
+    expect(addHolidays(list, '', '2026-12-01', 'Year end')).toEqual({ list, message: 'Choose a date' });
   });
 
   it('sorts by date, one holiday per date', () => {
@@ -183,6 +220,35 @@ describe('Apply — SPEC §7.14, §8', () => {
     expect(state().plan!.project.workingDaysText).toBeUndefined();
   });
 
+  it('text of the file the app couldn’t read goes once its field is set here, if only to the value in use; the others’ stays (§4.7)', () => {
+    const time = { unit: 'Hours' as const, hoursPerDay: 8, workStart: 480 };
+    const texts = { hoursPerDay: 'eight', workStart: '8', break: 'lunch' };
+    load({ ...small(), project: { ...small().project, workingDaysText: '7 days a week', time, timeText: texts } });
+    const kept = () => [state().plan!.project.workingDaysText, state().plan!.project.timeText];
+    apply({ time });
+    expect([kept(), state().dirty]).toEqual([['7 days a week', texts], false]);
+    apply({ time, set: new Set(['workStart']) });
+    expect([kept(), state().dirty, state().undo.length]).toEqual([['7 days a week', { hoursPerDay: 'eight', break: 'lunch' }], true, 1]);
+    apply({ time, set: new Set(['workingDays']) });
+    expect(kept()).toEqual([undefined, { hoursPerDay: 'eight', break: 'lunch' }]);
+    // Another value answers too; so does what the file's text no longer stands for.
+    apply({ time: { ...time, breakStart: 720, breakEnd: 780 } });
+    expect(kept()).toEqual([undefined, { hoursPerDay: 'eight' }]);
+    apply({ time, set: new Set(['hoursPerDay']) });
+    expect(kept()).toEqual([undefined, undefined]);
+    undo();
+    undo();
+    expect(kept()).toEqual([undefined, { hoursPerDay: 'eight', break: 'lunch' }]);
+    // "early" is 04:00 beside 20 hours and would be 06:00 beside 18: the plan's start is written then.
+    load({ ...small(), project: { ...small().project, time: { ...time, hoursPerDay: 20, workStart: 240 }, timeText: { workStart: 'early', break: 'lunch' } } });
+    apply({ time: { ...time, hoursPerDay: 18, workStart: 240 } });
+    expect(kept()).toEqual([undefined, { break: 'lunch' }]);
+    // Days the app could read are no text to answer: unticked and ticked again, nothing has changed.
+    load({ ...small(), project: { ...small().project, workingDays: [1, 2, 3, 4, 5, 6], workingDaysText: 'Mon-Sat' } });
+    apply({ set: new Set(['workingDays']) });
+    expect(state()).toMatchObject({ undo: [], dirty: false });
+  });
+
   it('a new Project Start takes the root tasks on the old one along', () => {
     apply({ projectStart: '2026-11-09' });
     expect([result(1).plannedStart, result(4).plannedStart, state().plan!.project.projectStart]).toEqual(['2026-11-09', '2026-11-09', '2026-11-09']);
@@ -215,6 +281,26 @@ describe('Apply: resources — SPEC §7.14, §8', () => {
     expect(state().undo).toHaveLength(1);
     undo();
     expect(task(1).assigned).toEqual(['acme', 'NewCo']);
+  });
+
+  it('the Filter follows a renamed resource; undo takes the name out of it instead of leaving an empty grid', () => {
+    const shown = () => rowsOf(state().plan!, state().result!).filter((row) => matches(row, state().filters)).map((row) => row.task.id);
+    setFilters({ assignees: ['acme'] });
+    const drafts = resourceDrafts(state().plan!);
+    apply({ initialResources: drafts, resources: drafts.map((d) => (d.name === 'ACME' ? { ...d, name: 'ACME Corp' } : d)) });
+    expect(state().filters.assignees).toEqual(['acme corp']);
+    expect(shown()).toEqual([1, 2]);
+    undo();
+    expect(state().filters.assignees).toEqual([]);
+    expect(shown()).toEqual([1, 2, 3, 4]);
+    redo();
+    expect(shown()).toEqual([1, 2, 3, 4]);
+  });
+
+  it('a name with two spaces in the file is no change', () => {
+    load({ ...withResources(), resources: [{ name: 'Lift  crew' }], tasks: withResources().tasks.map((t) => ({ ...t, assigned: ['Lift  crew'] })) });
+    expect(apply()).toBe(true);
+    expect(state().undo).toEqual([]);
   });
 
   it('type, color, a new resource and a removed one; tasks unchanged', () => {

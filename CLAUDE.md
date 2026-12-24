@@ -18,7 +18,7 @@ npm run typecheck  # tsc --noEmit
 1. **One file, fully offline.** The build output is a single HTML file that works when double-clicked (`file://`). No CDNs, no Google Fonts, no analytics, no runtime network requests of any kind.
 2. **The engine is pure.** `src/engine/` has no DOM, no React, no store imports. Dates are ISO `YYYY-MM-DD` strings; date math goes only through `engine/dates.ts` and `engine/calendar.ts` (UTC internally). Every rule in SPEC §5 has a unit test.
 3. **The Excel file is the user's data — never break it.**
-   - Keep the loaded ExcelJS `Workbook` and mutate it on save; never rebuild it from scratch.
+   - Keep the opened file and the loaded ExcelJS `Workbook`; mutate that on save and put only what changed into a copy of the file (`src/excel/file/`, SPEC §4.8); never rebuild it from scratch.
    - Find columns by header name (with aliases), never by position.
    - Preserve unknown columns, unknown sheets, styles, widths, freeze panes, validation.
    - Write values, never formulas. Write back user text you couldn't parse unchanged.
@@ -36,7 +36,8 @@ Vite · React 18 · TypeScript (strict, no `any`) · vite-plugin-singlefile · e
 ```
 src/engine/   pure scheduling logic: calendar, links, schedule, actuals, forecast,
               status, progress, scurve, critical, issues, compute (entry point)
-src/excel/    schema (headers + aliases), read, write, template, readme text, reading copied cells
+src/excel/    schema (headers + aliases), read, write, template, readme text, reading copied cells,
+              file/ = the opened file's parts and the copy that Save makes of it
 src/io/       File System Access API + fallback, recent file (IndexedDB), download
 src/store/    zustand store, undo (snapshots), selectors, edits, paste
 src/ui/       header, kpi, toolbar, grid, gantt, drawer, issues, report, print, paste, settings, empty, common

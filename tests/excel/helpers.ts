@@ -8,6 +8,7 @@ import { readPlan, type ReadResult } from '../../src/excel/read';
 import { findSheet, readTasksHeader, type TaskField } from '../../src/excel/schema';
 import { createTemplate } from '../../src/excel/template';
 import { writePlan } from '../../src/excel/write';
+import { patchZip, unzip } from './zip';
 
 // Fixed "today" for defaults, and the save time written to Last Saved.
 export const TODAY = '2026-10-30';
@@ -28,11 +29,46 @@ export async function fixture(name: string): Promise<Workbook> {
   return loadWorkbook(toArrayBuffer(readFileSync(join(import.meta.dirname, '../fixtures', name))));
 }
 
-/** Save as the app does — write `r` (default: the plan as read) into `wb` — then open the result. */
-export async function save(wb: Workbook, r: ReadResult = read(wb)): Promise<Workbook> {
+/** Save as the app does — write `r` (default: the plan as read) into `wb` — and return the file. */
+export async function savedBytes(wb: Workbook, r: ReadResult = read(wb)): Promise<Uint8Array> {
   writePlan(wb, r.plan, computePlan(r.plan), r.layout, NOW);
-  return reload(wb);
+  return workbookBytes(wb);
 }
+
+/** Save as the app does, then open the result. */
+export const save = async (wb: Workbook, r: ReadResult = read(wb)): Promise<Workbook> => loadWorkbook(toArrayBuffer(await savedBytes(wb, r)));
+
+/**
+ * A file as ExcelJS reads all of it: also the notes, rules, filters, links and other sheets, which the app doesn't load
+ * (they stay in the file, §4.8).
+ */
+export async function raw(bytes: Uint8Array): Promise<Workbook> {
+  const wb = newWorkbook();
+  await wb.xlsx.load(toArrayBuffer(bytes));
+  return wb;
+}
+
+type XmlEdits = Record<string, (xml: string) => string>;
+
+/** The sample with some parts changed: `file` = its parts, `wb` = as the app opens it. */
+export async function patched(edits: XmlEdits, bytes?: Uint8Array): Promise<{ file: Map<string, string>; wb: Workbook }> {
+  const made = patchZip(bytes ?? (await sampleBytes()), edits);
+  return { file: unzip(made), wb: await loadWorkbook(toArrayBuffer(made)) };
+}
+
+const plans = new WeakMap<Workbook, ReadResult>();
+
+/**
+ * Saves as the app does, with the tasks as `change` leaves them, and returns the parts of the file. The plan is read once,
+ * when the workbook is opened: every Save of a session starts from it.
+ */
+export async function savedParts(wb: Workbook, change: (tasks: Task[]) => Task[] = (tasks) => tasks): Promise<Map<string, string>> {
+  const r = plans.get(wb) ?? read(wb);
+  plans.set(wb, r);
+  return unzip(await savedBytes(wb, { ...r, plan: { ...r.plan, tasks: change(r.plan.tasks) } }));
+}
+
+export const newTask = (id: number, name = 'New task'): Task => ({ id, name, assigned: [], predecessorsText: '', plannedDuration: 1, progress: 0, remarks: '', extra: {} });
 
 export const tasksSheet = (wb: Workbook): Worksheet => findSheet(wb, 'Tasks')!;
 

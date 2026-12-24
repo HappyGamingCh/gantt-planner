@@ -2,7 +2,8 @@
 // rewritten in canonical form, tokens the app can't read are kept as typed. `hoursPerDay`: an hours plan's (§5.14),
 // whose lags are hours or days with a `d`; read as a days plan, `+2d` would be written back as 2 hours.
 import { formatLink, parsePredecessors, type ParsedToken } from '../engine/links';
-import type { Link, Task } from '../engine/types';
+import type { Link, Task, TaskResult } from '../engine/types';
+import { isSummaryAt, levelsOf } from './outlineOps';
 
 /** Predecessor text from tokens: valid links in canonical form, the rest as typed. */
 export const textOf = (tokens: readonly ParsedToken[]) => tokens.map((t) => (t.link ? formatLink(t.link) : t.raw)).join(', ');
@@ -58,11 +59,25 @@ export function linksOf(task: Task, hoursPerDay?: number): Link[] {
   return parsePredecessors(task.predecessorsText, hoursPerDay).flatMap((t) => (t.link ? [t.link] : []));
 }
 
-/** Tasks that depend on `id`, directly or through others. Linking `id` after one of them would close a cycle. */
+/**
+ * The tasks that depend on this one, as its Successors cell lists them: each with its link, `predId` being the
+ * successor's ID. Links the plan doesn't use (of a major task, a second one to the same task) aren't among them.
+ */
+export function successorsOf(r: Pick<TaskResult, 'successorsText'>, hoursPerDay?: number): Link[] {
+  return parsePredecessors(r.successorsText, hoursPerDay).flatMap((t) => (t.link ? [t.link] : []));
+}
+
+/**
+ * Tasks that depend on `id`, directly or through others. Linking `id` after one of them would close a cycle. Links of
+ * and to major tasks aren't used (§5.12), so they close none.
+ */
 export function dependents(tasks: readonly Task[], id: number, hoursPerDay?: number): Set<number> {
+  const levels = levelsOf(tasks);
+  const majors = new Set(tasks.flatMap((t, i) => (isSummaryAt(levels, i) ? [t.id] : [])));
   const successors = new Map<number, number[]>();
   for (const task of tasks) {
-    for (const link of linksOf(task, hoursPerDay)) successors.set(link.predId, [...(successors.get(link.predId) ?? []), task.id]);
+    if (majors.has(task.id)) continue;
+    for (const link of linksOf(task, hoursPerDay)) if (!majors.has(link.predId)) successors.set(link.predId, [...(successors.get(link.predId) ?? []), task.id]);
   }
   const found = new Set<number>();
   const stack = [id];

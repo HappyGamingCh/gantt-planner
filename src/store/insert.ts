@@ -1,7 +1,10 @@
 // Where new tasks go and what they start with (SPEC §8: Add task, Paste tasks). Pure, so the Paste dialog shows the
 // very plan the paste makes.
+import { statusSlotOf } from '../engine/actuals';
+import type { Calendar, Slot } from '../engine/calendar';
 import { planCalendar } from '../engine/compute';
 import { MAX_LEVEL } from '../engine/outline';
+import { slotStartTime, startSlotOf } from '../engine/schedule';
 import type { ComputeResult, ISODate, Plan, Task } from '../engine/types';
 import { blockEnd, isSummaryAt, levelsOf, withLevels } from './outlineOps';
 
@@ -70,19 +73,29 @@ export function insertTasks(tasks: readonly Task[], place: Place, added: readonl
 /** The first of the IDs a plan can still give: never one that was used in this session (§8). */
 export const nextId = (plan: Plan, maxIdEver: number): number => Math.max(maxIdEver, ...plan.tasks.map((t) => t.id)) + 1;
 
+/** R (§5.6): the slot after the status date, or after an hours plan's status time. New work starts no earlier (§8). */
+export const firstOpenSlot = ({ project }: Plan, cal: Calendar): Slot => cal.snapSlot(statusSlotOf(project.statusDate, project.statusTime, cal) + 1);
+
+/** A new task's Planned Start, with its half day (§5.1) or time (§5.14). */
+export type NewStart = { plannedStart: ISODate } & Pick<Task, 'plannedStartPM' | 'plannedStartTime'>;
+
 /**
  * §8: a new task starts when the task it goes below does, else on Project Start; in Track mode never before the first
- * working day after the status date (R, §5.6), or it would be Late at once.
+ * working day or hour after the status date (R, §5.6), or it would be Late at once.
  */
-export function newStart(plan: Plan, result: ComputeResult, near: Task | undefined): ISODate {
-  const base = result.tasks.find((r) => r.id === near?.id)?.plannedStart ?? plan.project.projectStart;
-  const earliest = planCalendar(plan).nextWorkday(plan.project.statusDate);
-  return plan.project.mode === 'Track' && base < earliest ? earliest : base;
+export function newStart(plan: Plan, result: ComputeResult, near: Task | undefined): NewStart {
+  const r = result.tasks.find((x) => x.id === near?.id);
+  const at: NewStart = r ? { plannedStart: r.plannedStart, plannedStartPM: r.plannedStartPM, plannedStartTime: r.plannedStartTime } : { plannedStart: plan.project.projectStart };
+  if (plan.project.mode !== 'Track') return at;
+  const cal = planCalendar(plan);
+  const first = firstOpenSlot(plan, cal);
+  if (startSlotOf(cal, at.plannedStart, at.plannedStartPM, at.plannedStartTime) >= first) return at;
+  return { plannedStart: cal.dayOf(first), plannedStartTime: cal.time.unit === 'Hours' ? slotStartTime(cal, first) : undefined };
 }
 
 /** A new task; in Track mode tagged New, so its planned fields stay editable (§6). */
-export function newTask(plan: Plan, id: number, plannedStart: ISODate): Task {
-  const task: Task = { id, name: NEW_TASK, assigned: [], predecessorsText: '', plannedStart, plannedDuration: 1, progress: 0, remarks: '', extra: {} };
+export function newTask(plan: Plan, id: number, start: NewStart): Task {
+  const task: Task = { id, name: NEW_TASK, assigned: [], predecessorsText: '', ...start, plannedDuration: 1, progress: 0, remarks: '', extra: {} };
   if (plan.project.mode === 'Track') task.isNewThisSession = true;
   return task;
 }

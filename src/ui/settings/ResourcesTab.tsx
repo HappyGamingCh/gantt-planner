@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { RESOURCE_PALETTE } from '../../config';
 import type { Resource, Task } from '../../engine/types';
 import { draftColor, nameProblem, tasksUsing, withoutDraft, type ResourceDraft } from '../../store/settings';
+import { focusAfterRemoval, ignoreHeldEnter, popupTakesEscape } from '../common/focus';
 import { plural } from '../common/format';
 
 const TYPES: readonly Resource['type'][] = ['Person', 'Team', 'Contractor'];
@@ -33,6 +34,18 @@ export function ResourcesTab({
   useEffect(() => {
     if (focus) list.current?.querySelector<HTMLInputElement>(`[data-draft="${focus.id}"]`)?.focus();
   }, [focus]);
+  useEffect(() => {
+    if (open === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      const swatch = list.current?.querySelector<HTMLElement>('.swatch-button[aria-expanded="true"]');
+      if (!swatch || swatch.closest('[hidden]') || !popupTakesEscape(e, swatch, document.querySelector('dialog[open]'))) return;
+      e.preventDefault(); // one Esc closes one thing: the palette, wherever the focus is, not the dialog with every edit in it
+      setOpen(null);
+      swatch.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
   if (locked) {
     return (
       <p className="settings-note">
@@ -43,7 +56,7 @@ export function ResourcesTab({
   }
   const set = (i: number, fields: Partial<ResourceDraft>) => onDrafts(drafts.map((d, j) => (j === i ? { ...d, ...fields } : d)));
   return (
-    <fieldset className="settings-section">
+    <fieldset className="settings-section" onKeyDown={ignoreHeldEnter}>
       <legend>Resources ({drafts.length})</legend>
       {drafts.length === 0 && <p className="settings-hint">No resources yet. Names typed in Assigned are added here too.</p>}
       <ul ref={list} className="settings-list resource-list">
@@ -88,7 +101,11 @@ export function ResourcesTab({
                   aria-label={`Remove ${label}`}
                   title={used > 0 ? `Used by ${plural(used, 'task')}: remove it from them first` : 'Remove'}
                   aria-disabled={used > 0}
-                  onClick={() => used === 0 && onDrafts(withoutDraft(drafts, i))}
+                  onClick={(e) => {
+                    if (used > 0) return;
+                    focusAfterRemoval(e.currentTarget.closest('fieldset'), '.resource-row > .btn-icon', i, '.resource-list + .btn');
+                    onDrafts(withoutDraft(drafts, i));
+                  }}
                 >
                   <X size={16} aria-hidden="true" />
                 </button>

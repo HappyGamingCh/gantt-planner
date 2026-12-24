@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { toggleCollapsed } from '../../store/outline';
 import type { Row } from '../../store/selectors';
 import { useStore } from '../../store/store';
+import { focusGrid } from '../common/focus';
 
 /** Indent per Level below 1, px. Grid.css shows the slot only while the plan has major tasks (`.grid-outline`). */
 export const LEVEL_INDENT = 16;
@@ -28,6 +29,10 @@ function Chevron({ id, name }: { id: number; name: string }) {
       aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${name}`}
       title={collapsed ? 'Expand (Alt+Shift+=)' : 'Collapse (Alt+Shift+−)'}
       onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.preventDefault(); // the focus goes to the grid, as from any other part of a row; an open editor saves as it loses it
+        focusGrid();
+      }}
       onClick={(e) => {
         e.stopPropagation();
         toggleCollapsed(id);

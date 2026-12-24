@@ -39,6 +39,18 @@ describe('edits that change nothing — SPEC §8 (one action = one undo step)', 
     expect(state()).toMatchObject({ undo: [], dirty: false });
   });
 
+  it('Track mode: the progress a task has, set again, fills in no actual date either (§7.7)', () => {
+    load({ ...small('Track'), tasks: [makeTask(1, { plannedDuration: 5, progress: 50 }), makeTask(2, { plannedDuration: 5, progress: 100 }), makeTask(3, { plannedDuration: 5, progress: 150 })] });
+    editTask(1, 'progress', 50); // the step that is on, clicked in the drawer
+    editTask(2, 'progress', 100);
+    expect([task(1).actualStart, task(2).actualStart, task(2).actualFinish]).toEqual([undefined, undefined, undefined]);
+    expect(state()).toMatchObject({ undo: [], dirty: false, toast: null });
+    expect(result(3).progress).toBe(100);
+    editTask(3, 'progress', 100); // the file has 150: this is an edit
+    expect(task(3)).toMatchObject({ progress: 100, actualFinish: '2026-11-13' });
+    expect(state().undo).toHaveLength(1);
+  });
+
   it('keeps the redo history', () => {
     load(settle(small()).plan);
     editTask(1, 'name', 'Excavate');
@@ -80,6 +92,15 @@ describe('values outside what the file can hold — SPEC §4.7, §8', () => {
     editTask(4, 'plannedFinish', '2199-12-31');
     expect(result(4).plannedDuration).toBe(3);
     expect(state().toast?.message).toBe('Duration must be 0–3650 days');
+  });
+
+  it('a text longer than a cell of Excel holds is refused with a toast', () => {
+    editTask(4, 'remarks', 'x'.repeat(32767));
+    expect(task(4).remarks).toHaveLength(32767);
+    editTask(4, 'remarks', 'y'.repeat(32768));
+    editTask(4, 'assigned', Array.from({ length: 4000 }, (_, i) => `Crew ${i + 1000}`));
+    expect([task(4).remarks[0], task(4).assigned.length < 4000]).toEqual(['x', true]);
+    expect(state().toast?.message).toBe('Excel holds at most 32,767 characters in a cell');
   });
 
   it('a date outside 1950–2199 (e.g. a 2-digit year) is refused with a toast', () => {

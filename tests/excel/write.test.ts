@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { RESOURCE_PALETTE } from '../../src/config';
 import { computePlan } from '../../src/engine/compute';
-import { validationsOf, type Workbook } from '../../src/excel/exceljs';
+import { validationsOf, workbookBytes, type Workbook } from '../../src/excel/exceljs';
 import { CALC_NOTE, TASK_COLUMNS, findSheet } from '../../src/excel/schema';
 import { calculatedChanges } from '../../src/excel/write';
-import { bareTasks, barePlan, read, reload, sampleWorkbook, save, taskCell, tasksSheet, templateWith } from './helpers';
+import { sampleBytes } from '../../scripts/fixtures';
+import { bareTasks, barePlan, raw, read, reload, sampleWorkbook, save, savedBytes, taskCell, tasksSheet, templateWith } from './helpers';
 
 const YELLOW = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } } as const;
 
@@ -43,9 +44,10 @@ describe('round trip — SPEC §12', () => {
   });
 
   it('keeps header fills, notes, column widths, freeze panes, autofilter and data validation', async () => {
-    const wb = await sampleWorkbook();
-    const before = sheetSetup(wb);
-    expect(sheetSetup(await save(wb))).toEqual(before);
+    const before = sheetSetup(await raw(await sampleBytes()));
+    expect(before).toMatchObject({ autoFilter: expect.any(String) as string, views: [expect.objectContaining({ state: 'frozen' })] });
+    expect(before.header.filter((cell) => cell.note)).toHaveLength(8); // the calculated columns
+    expect(sheetSetup(await raw(await savedBytes(await sampleWorkbook())))).toEqual(before);
   });
 
   it('leaves another sheet untouched and moves a user column with its task', async () => {
@@ -56,12 +58,14 @@ describe('round trip — SPEC §12', () => {
     notes.getCell('B2').value = new Date(Date.UTC(2026, 9, 1));
     notes.getColumn(1).width = 30;
     const file = await reload(wb);
-    const before = { values: rowValues(file, 'Site notes'), font: findSheet(file, 'Site notes')!.getCell('A1').font };
+    const own = await raw(await workbookBytes(wb));
+    const before = { values: rowValues(own, 'Site notes'), font: findSheet(own, 'Site notes')!.getCell('A1').font };
 
     const r = read(file);
     r.plan.tasks.reverse();
-    const saved = await save(file, r);
-    const after = findSheet(saved, 'Site notes')!;
+    const bytes = await savedBytes(file, r);
+    const saved = await reload(file);
+    const after = findSheet(await raw(bytes), 'Site notes')!;
     expect({ values: after.getSheetValues(), font: after.getCell('A1').font }).toEqual(before);
     expect(after.getColumn(1).width).toBe(30);
     expect(tasksSheet(saved).getCell(26, 21).value).toBe('Initial work'); // task 1's Area, now in the last row (Scope is T)
@@ -132,9 +136,10 @@ describe('values — SPEC §4.8', () => {
       { ID: 1, Task: rich, Remarks: link },
       { ID: 2, Task: 'B', Remarks: 1234, Predecessors: 1 },
     ]);
-    const r = read(await reload(wb));
+    const file = await reload(wb);
+    const r = read(file);
     r.plan.tasks[1]!.name = 'B2';
-    const saved = await save(wb, r);
+    const saved = await raw(await savedBytes(file, r));
     expect(taskCell(saved, 2, 'remarks').value).toEqual(link);
     expect(taskCell(saved, 2, 'name').value).toEqual(rich);
     expect(taskCell(saved, 3, 'remarks').value).toBe(1234);
@@ -165,8 +170,7 @@ describe('missing parts — SPEC §4.1, §4.8', () => {
     const wb = bareTasks(['ID', 'Task'], [[1, 'A']]);
     const r = read(wb);
     r.plan.tasks[0]!.extra = { 'Cost code': 'CC-1' };
-    const saved = await save(wb, r);
-    const ws = tasksSheet(saved);
+    const ws = tasksSheet(await raw(await savedBytes(wb, r)));
     // Level is added only once a row is below Level 1, Scope once a task has one (§4.8).
     const rest = TASK_COLUMNS.filter((c) => c.field !== 'id' && c.field !== 'name' && c.field !== 'level' && c.field !== 'scope');
     expect(ws.getRow(1).values).toEqual([undefined, 'ID', 'Task', ...rest.map((c) => c.header), 'Cost code']);

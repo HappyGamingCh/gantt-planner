@@ -1,13 +1,14 @@
 // A plan without tasks (blank template, every task deleted): the grid says so and offers the next step — Add task in
 // Plan mode, the switch to Plan mode in Track mode. When the reader found why the file has no tasks, that comes first.
 import { Plus } from 'lucide-react';
+import type { IssueCode } from '../../engine/types';
 import { addTask, setMode } from '../../store/edit';
 import { openPicked } from '../../store/files';
 import { useStore } from '../../store/store';
 import './EmptyPlan.css';
 
-/** Reader issues that explain an empty plan (§5.11). Strings, so this compiles before the reader has the code. */
-const FILE_PROBLEMS: readonly string[] = ['W_NO_TASKS_SHEET'];
+/** Reader issues that explain an empty plan (§5.11). */
+const FILE_PROBLEMS: readonly IssueCode[] = ['W_NO_TASKS_SHEET'];
 
 export function EmptyPlan({ mode }: { mode: 'Plan' | 'Track' }) {
   const problem = useStore((s) => s.readIssues.find((i) => FILE_PROBLEMS.includes(i.code)));

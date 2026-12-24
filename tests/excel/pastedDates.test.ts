@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dateOrder, readDate, type DateOrder } from '../../src/excel/pastedDates';
+import { dateOrder, looksLikeDate, readDate, tableOrder, type DateOrder } from '../../src/excel/pastedDates';
 
 const NEAR = '2026-11-02'; // Project Start
 const read = (text: string, order: DateOrder = 'dmy', near = NEAR) => {
@@ -50,11 +50,15 @@ describe('dates in pasted text (SPEC §7.15)', () => {
     ['02-11-26 8:00:00', '2026-11-02 8:00'],
     ['11/2/26 1:30 PM', '2026-02-11 13:30'],
     ['2 พ.ย. 69 13:00 น.', '2026-11-02 13:00'],
+    ['2 พ.ย. 69 08.00 น.', '2026-11-02 8:00'],
+    ['๒ พ.ย. ๖๙ ๑๓.๓๐ น.', '2026-11-02 13:30'],
+    ['2-Oct 08:00', '2026-10-02 8:00'], // the t is the month's
+    ['Oct 2, 2026 1:30 pm', '2026-10-02 13:30'],
   ])('%s keeps its time', (text, expected) => {
     expect(read(text)).toBe(expected);
   });
 
-  it.each(['', 'TBA', 'Nov-26', 'November', '2-4 Nov 26', '46328', '5', '1.1.10', '1.1.2', '31/02/26', '30-Feb-26', '00-01-00', '2/11', '2 Foo 26', '########', '#N/A', '2026-11-02 25:00', '2026-11-02 13:00 PM', '02/11/1949', '2/11/2200', '3FS+2', '2 11 26', '12/13/14/15'])('%s is no date', (text) => {
+  it.each(['', 'TBA', 'Nov-26', 'November', '2-4 Nov 26', '46328', '5', '1.1.10', '1.1.2', '31/02/26', '30-Feb-26', '00-01-00', '2/11', '2 Foo 26', '########', '#N/A', '2026-11-02 25:00', '2026-11-02 13:00 PM', '02/11/1949', '2/11/2200', '3FS+2', '2 11 26', '12/13/14/15', 'Nov 2', '02-Nov-26 08.00', '02-Nov-26 (Mon)'])('%s is no date', (text) => {
     expect(read(text)).toBeUndefined();
   });
 
@@ -69,6 +73,11 @@ describe('dates in pasted text (SPEC §7.15)', () => {
     expect(read('2/11/69', 'dmy', '2026-11-02')).toBe('2026-11-02');
     expect(read('2/11/69', 'dmy', '2068-01-01')).toBe('2069-11-02');
     expect(read('2/11/26', 'dmy', '2026-11-02')).toBe('2026-11-02');
+  });
+
+  it('knows what is meant as a date though it can’t be read', () => {
+    expect(['2/11', '02-11', 'Nov 2', 'Mon-02-Nov-26', '02-Nov-26 (Mon)', '02.11.26', '31/02/26', '2 พ.ย. 69 25.00 น.', '๒/๑๑', '2-4 Nov 26', 'Nov-26'].filter((t) => !looksLikeDate(t))).toEqual([]);
+    expect(['', 'TBA', 'Monday', '08:00', '1,250', '46328', '1.1', '1.1.2', 'P-101', 'V-2/11', 'Day 1', '2 weeks', '2 days', '2/11 or later', '####', 'SEP-101', '3/4"', '1-1/2"'].filter(looksLikeDate)).toEqual([]);
   });
 
   it('puts a date without a year in the year that brings it nearest Project Start', () => {
@@ -96,6 +105,16 @@ describe('day or month first (SPEC §7.15)', () => {
   it('takes the day first and asks when nothing settles it, or the dates contradict each other', () => {
     expect(order('02-11-26', '03-11-26')).toEqual({ order: 'dmy', ask: true, example: '02-11-26' });
     expect(order('13/11/26', '11/14/26', '3/4/26')).toEqual({ order: 'dmy', ask: true, example: '3/4/26' });
+  });
+
+  it('in a table takes the order of its Start and Finish, not of a code or a remark beside them', () => {
+    const table = (dates: string[], ...others: string[]) => tableOrder(dates, [...others, ...dates], NEAR);
+    expect(table(['11/2/2026', '11/13/2026'], '13-1-01')).toEqual({ order: 'mdy', ask: false, example: '11/2/2026' });
+    expect(table(['02 Nov 26'], '1-13-01', '10/28/26')).toEqual({ order: 'dmy', ask: false });
+    expect(table(['02/11/2026', '03/11/2026'], '1-13-01', '10/28/26')).toEqual({ order: 'dmy', ask: true, example: '02/11/2026' });
+    // Written like them, another date says which comes first; it may be a code after all, so the choice stays.
+    expect(table(['11/2/2026', '11/3/2026'], '10/25/2026')).toEqual({ order: 'mdy', ask: true, example: '11/2/2026' });
+    expect(table([], '13/11/26', '2/11/26')).toEqual({ order: 'dmy', ask: false, example: '2/11/26' }); // no such column: every cell
   });
 
   it('has nothing to ask without such dates', () => {

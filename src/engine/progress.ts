@@ -3,7 +3,7 @@ import { SCHEDULE_STATE_BANDS } from '../config';
 import { statusSlotOf } from './actuals';
 import type { Calendar, Slot } from './calendar';
 import { addDays } from './dates';
-import { slotEndTime, slotStartTime } from './schedule';
+import { outermost } from './schedule';
 import { actualPctAt, mean, plannedPct } from './scurve';
 import type { AssigneeSummary, ISODate, Project, ProjectSummary, Resource, ScheduleState, TaskCalc } from './types';
 
@@ -16,6 +16,20 @@ export function scheduleState(variancePts: number): ScheduleState {
   if (variancePts > SCHEDULE_STATE_BANDS.slightlyBehind) return 'Slightly behind';
   return 'Behind';
 }
+
+/**
+ * The slots the plan (§5.8) and a major task (§5.12) begin at with this task. An hours plan's end milestone is a moment
+ * (§5.14): it brings none of the hours before it, though its SS successors count from the start of its day.
+ */
+export function spanStart(t: Pick<TaskCalc, 'isMilestone' | 'ps' | 'pf' | 'fs' | 'ff'>, cal: Calendar): { ps: Slot; fs: Slot } {
+  const at = (s: Slot, f: Slot) => (cal.time.unit === 'Hours' && t.isMilestone && cal.dayOf(s) === cal.dayOf(f) ? f + 1 : s);
+  return { ps: at(t.ps, t.pf), fs: at(t.fs, t.ff) };
+}
+
+/** The group of tasks without an assignee (§5.8); the word typed as a name means the same. */
+export const UNASSIGNED = 'Unassigned';
+/** Whether a trimmed, lower-case name is somebody. */
+export const isAssignee = (key: string): boolean => key !== '' && key !== 'unassigned';
 
 function countStatuses(work: readonly TaskCalc[]) {
   const count = (s: TaskCalc['status']) => work.filter((t) => t.status === s).length;
@@ -41,38 +55,40 @@ export function summarizeProject(
   const work = rows.filter((t) => !t.isMilestone);
   const milestones = rows.filter((t) => t.isMilestone);
 
-  let plannedStart = rows[0]?.plannedStart ?? project.projectStart;
-  let plannedFinish = rows[0]?.plannedFinish ?? project.projectStart;
-  let forecastFinish = rows[0]?.forecastFinish ?? project.projectStart;
+  // The earliest planned start and the latest finishes, with their times in an hours plan (§5.14).
+  const starts = rows.length === 0 ? undefined : outermost(rows, (t) => t.plannedStart, (t) => t.plannedStartTime);
+  const ends = rows.length === 0 ? undefined : outermost(rows, (t) => t.plannedFinish, (t) => t.plannedFinishTime, true);
+  const forecastEnds = rows.length === 0 ? undefined : outermost(rows, (t) => t.forecastFinish, (t) => t.forecastFinishTime, true);
+  const plannedStart = starts?.plannedStart ?? project.projectStart;
+  const plannedFinish = ends?.plannedFinish ?? project.projectStart;
+  const forecastFinish = forecastEnds?.forecastFinish ?? project.projectStart;
   // The same in halves (§5.1): the earliest planned start, the latest planned and forecast finish.
-  let ps = rows[0]?.ps ?? 0;
+  let ps = rows[0] ? spanStart(rows[0], cal).ps : 0;
   let pf = rows[0]?.pf ?? 0;
   let ff = rows[0]?.ff ?? 0;
   for (const t of rows) {
-    if (t.plannedStart < plannedStart) plannedStart = t.plannedStart;
-    if (t.plannedFinish > plannedFinish) plannedFinish = t.plannedFinish;
-    if (t.forecastFinish > forecastFinish) forecastFinish = t.forecastFinish;
-    ps = Math.min(ps, t.ps);
+    ps = Math.min(ps, spanStart(t, cal).ps);
     pf = Math.max(pf, t.pf);
     ff = Math.max(ff, t.ff);
   }
   // Once every task is completed the finish is an actual date, compared in days as a completed task's variance (§5.7).
   const done = rows.length > 0 && rows.every((t) => t.calcFinish !== undefined);
 
-  const actualAt = (d: ISODate) => mean(work.map((t) => actualPctAt(t, d, sd, cal)));
-  const plannedAt = (d: ISODate) => mean(work.map((t) => plannedPct(t, d, cal)));
+  const actualAt = (d: ISODate, through?: Slot) => mean(work.map((t) => actualPctAt(t, d, sd, cal, statusSlot, through)));
+  const plannedAt = (d: ISODate, through?: Slot) => mean(work.map((t) => plannedPct(t, d, cal, through)));
   const actualPct = mean(work.map((t) => t.progress));
-  // An hours plan's planned % is as of the status time (§5.14).
-  const plannedPctAtSD = hours ? mean(work.map((t) => plannedPct(t, sd, cal, statusSlot))) : plannedAt(sd);
-  const variancePts = round1(actualPct - plannedPctAtSD);
-  // "This week": the 7 days ending at the status date.
+  // "This week": the 7 days ending at the status date. An hours plan's planned % is as of the status time, and its week
+  // starts at that time too (§5.14).
   const weekStart = addDays(sd, -7);
+  const [now, then] = hours ? [statusSlot, statusSlotOf(weekStart, project.statusTime, cal)] : [];
+  const plannedPctAtSD = plannedAt(sd, now);
+  const variancePts = round1(actualPct - plannedPctAtSD);
 
   return {
     plannedStart,
     plannedFinish,
     forecastFinish,
-    ...(hours && rows.length > 0 ? { plannedStartTime: slotStartTime(cal, ps), plannedFinishTime: slotEndTime(cal, pf), forecastFinishTime: slotEndTime(cal, ff) } : {}),
+    ...(hours && rows.length > 0 ? { plannedStartTime: starts!.plannedStartTime, plannedFinishTime: ends!.plannedFinishTime, forecastFinishTime: forecastEnds!.forecastFinishTime } : {}),
     finishVariance: hours ? cal.slotDiff(pf, ff) : done ? cal.workdayDiff(plannedFinish, forecastFinish) : cal.slotDiff(pf, ff) / 2,
     durationDays: rows.length === 0 ? 0 : cal.amountOf(cal.countSlots(ps, pf)),
     elapsedDays: rows.length === 0 ? 0 : cal.amountOf(cal.countSlots(ps, Math.min(statusSlot, pf))),
@@ -81,8 +97,8 @@ export function summarizeProject(
     variancePts,
     spi: plannedPctAtSD > 0 ? actualPct / plannedPctAtSD : null,
     state: scheduleState(variancePts),
-    weekActualDelta: actualAt(sd) - actualAt(weekStart),
-    weekPlannedDelta: plannedPctAtSD - plannedAt(weekStart),
+    weekActualDelta: actualAt(sd) - actualAt(weekStart, then),
+    weekPlannedDelta: plannedPctAtSD - plannedAt(weekStart, then),
     counts: countStatuses(work),
     milestones: { done: milestones.filter((t) => t.status === 'Completed').length, total: milestones.length },
     scope,
@@ -113,7 +129,7 @@ export function summarizeByAssignee(
     for (const raw of t.assigned) {
       const name = raw.trim();
       const key = name.toLowerCase();
-      if (name === '' || seen.has(key)) continue;
+      if (!isAssignee(key) || seen.has(key)) continue;
       seen.add(key);
       let group = groups.get(key);
       if (!group) {
@@ -126,7 +142,7 @@ export function summarizeByAssignee(
   }
 
   const list = [...groups.values()];
-  if (unassigned.length > 0) list.push({ name: 'Unassigned', tasks: unassigned });
+  if (unassigned.length > 0) list.push({ name: UNASSIGNED, tasks: unassigned });
   return list
     .filter((g) => g.tasks.length > 0)
     .map((g) => {

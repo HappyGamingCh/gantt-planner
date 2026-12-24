@@ -54,7 +54,7 @@ describe('Ctrl+S / Ctrl+O over a dialog — SPEC §7.12', () => {
       { kind: 'failed', detail: 'locked' },
       { kind: 'unreadable', detail: 'NotReadableError' },
       { kind: 'denied' },
-      { kind: 'unsupported', parts: 'charts' },
+      { kind: 'splits' },
       { kind: 'shortcuts' },
       { kind: 'about' },
       { kind: 'error', title: 'x', message: 'y' },

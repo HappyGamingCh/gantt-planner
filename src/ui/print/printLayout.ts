@@ -1,5 +1,6 @@
 // Print Gantt layout (SPEC §9.4): the paper, rows per page, the table's columns at print widths (their texts are
-// common/cellText.ts's), and the assignees in the legend. Pure functions, so pagination and columns are tested without a browser.
+// common/cellText.ts's), and the assignees in the legend. Pure functions, so pagination and columns are tested without a
+// browser.
 import { TIMELINE_HEIGHT, type ColumnKey, type Paper } from '../../config';
 import type { Project } from '../../engine/types';
 import { assigneeKey, type AssigneeInfo, type Row } from '../../store/selectors';
@@ -15,7 +16,7 @@ export const PAPER: Record<Paper, { width: number; height: number; size: string 
   A3: { width: Math.floor(mm(420 - 20)), height: Math.floor(mm(297 - 20)), size: 'A3 landscape' },
 };
 
-/** Row height, px: a Track bar over its baseline (22 px) with a critical ring fits, as in the report's appendix. */
+/** Row height, px: a Track bar over its baseline (22 px), as in the report's appendix; a critical ring reaches 2 px past it. */
 export const PRINT_ROW = 26;
 /** The column headers and the timeline header, each with the rule under it. */
 export const HEAD_HEIGHT = TIMELINE_HEIGHT + 1;
@@ -59,7 +60,7 @@ const WIDTH: Record<ColumnKey, number> = {
   actualFinish: 60,
   actualDuration: 54,
   forecastStart: 60,
-  forecastFinish: 60,
+  forecastFinish: 61,
   variance: 54,
   status: 66,
   critical: 46,
@@ -72,13 +73,13 @@ const RIGHT: readonly Column['key'][] = ['id', 'duration', 'progress', 'actualDu
  * ID, Task and the grid's visible columns for the mode, in the grid's order, at print widths. Columns that would leave
  * the chart less than MIN_CHART px are left out from the right; `left` names them. `width` includes the table's rule.
  */
-export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'], paper: Paper, hours = false): { columns: PrintColumn[]; left: string[]; width: number } {
+export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'], paper: Paper, hours = false, maxId = 0): { columns: PrintColumn[]; left: string[]; width: number } {
   const all = visibleColumns(shown).map(
     (c): PrintColumn => ({
       key: c.key,
       header: c.header(mode),
       // An hours plan's dates carry a time (§7.7): its date columns are wider.
-      width: c.key === 'id' ? 32 : c.key === 'task' ? (paper === 'A3' ? 260 : 180) : WIDTH[c.key] + (hours && c.dateTime ? PRINT_TIME_EXTRA : 0),
+      width: c.key === 'id' ? Math.max(32, Math.ceil(String(maxId).length * 6.61) + 8) : c.key === 'task' ? (paper === 'A3' ? 260 : 180) : WIDTH[c.key] + (hours && c.dateTime ? PRINT_TIME_EXTRA : 0),
       ...(RIGHT.includes(c.key) ? { align: 'right' as const } : {}),
     }),
   );
@@ -89,7 +90,7 @@ export function printColumns(shown: readonly ColumnKey[], mode: Project['mode'],
 }
 
 /** Width a time adds to a printed date column (` 13:00`). */
-const PRINT_TIME_EXTRA = 28;
+const PRINT_TIME_EXTRA = 33;
 
 /** A cell's colour, as in the grid: a later forecast and variance in red, earlier in green, Status in its colour. */
 export function cellTone(key: ColumnKey, { r }: Row): string | undefined {
@@ -121,9 +122,9 @@ export function legendAssignees(rows: readonly Row[], info: Map<string, Assignee
   const seen = new Map<string, string>();
   let unassigned = false;
   for (const { task, r } of rows) {
-    if (r.summary || r.plannedDuration === 0) continue;
+    if (r.summary || r.plannedDuration === 0 || r.status === 'Cancelled') continue;
     const name = task.assigned[0]?.trim() ?? '';
-    if (name === '') unassigned = true;
+    if (!info.has(assigneeKey(name))) unassigned = true; // none, or the word "Unassigned" (assigneeInfo)
     else if (!seen.has(assigneeKey(name))) seen.set(assigneeKey(name), name);
   }
   const order = [...info.keys()];

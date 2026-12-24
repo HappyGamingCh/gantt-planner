@@ -103,6 +103,20 @@ describe('a cancelled task in Track mode (§5.6, §5.10)', () => {
     expect(done.summary.counts.total).toBe(0);
   });
 
+  it('keeps its progress and actual dates as typed: no change, no filled start', () => {
+    const r = run(
+      [
+        makeTask(1, { plannedStart: MON, plannedDuration: 2, progress: 40, actualStart: '2026-10-28', actualFinish: '2026-10-29', scope: 'Cancelled' }),
+        makeTask(2, { plannedStart: MON, plannedDuration: 0, actualFinish: '2026-10-28', scope: 'Cancelled' }),
+        makeTask(3, { plannedStart: MON, plannedDuration: 0, actualStart: '2026-10-28', scope: 'Cancelled' }),
+      ],
+      { statusDate: WED },
+    );
+    expect(r.tasks.map((t) => [t.progress, t.actualStart])).toEqual([[40, '2026-10-28'], [0, undefined], [0, '2026-10-28']]);
+    expect(r.changes.filter((c) => c.field === 'Progress (%)' || c.field === 'Actual Start')).toEqual([]);
+    expect(r.issues).toEqual([]);
+  });
+
   it('is left out of the S-curve and progress by assignee', () => {
     const r = run(
       [

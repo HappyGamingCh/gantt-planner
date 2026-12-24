@@ -1,16 +1,15 @@
 // Save, Save as, the download fallback (SPEC §3.5) and the error screen's download (§10). Writes only when the user
 // asks: into the retained workbook, never a rebuilt one (§4.8).
 import { computePlan } from '../engine/compute';
-import type { Plan } from '../engine/types';
+import type { Change, Plan } from '../engine/types';
 import { workbookBytes } from '../excel/exceljs';
 import { emptyLayout } from '../excel/read';
 import { createTemplate } from '../excel/template';
-import { listText } from '../excel/unsupported';
 import { writePlan } from '../excel/write';
 import { download } from '../io/download';
 import { canSaveInPlace, pickersBlocked, saveAs as saveAsFile, saveToHandle } from '../io/fileAccess';
 import { saveRecent } from '../io/recent';
-import { errorDetail, errorText, showError } from './errors';
+import { errorDetail, errorText } from './errors';
 import { showToast, useStore, type Dialog, type FileSession } from './store';
 
 const { getState: get, setState: set } = useStore;
@@ -24,17 +23,19 @@ export async function build(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 /**
- * One save, tied to the plan session that started it. `bytes` builds the file and remembers the plan it holds, so
- * `done` marks exactly that plan as saved: an edit made while the file is being written stays unsaved. Once
- * another plan has been opened, the save's outcome changes nothing.
+ * One save, tied to the plan session that started it. `bytes` builds the file and remembers the plan it holds, with its
+ * Changes, so `done` marks exactly that plan as saved: an edit made while the file is being written stays unsaved. Once
+ * another plan has been opened, the save's outcome changes nothing. Its start ends the wait of an earlier save's outcome.
  */
 function startSave() {
+  stopWaiting();
   const { session } = get();
   let written: Plan | null = null;
+  let changes: Change[] = [];
   return {
     current: () => get().session === session,
     bytes: (): Promise<Uint8Array<ArrayBuffer>> => {
-      written = get().plan; // what build() reads, before its first await
+      ({ plan: written, changes } = get()); // what build() reads, before its first await
       return build();
     },
     done(update: Partial<FileSession>) {
@@ -45,8 +46,8 @@ function startSave() {
         dirty: plan !== written,
         cleanPlan: written,
         savedAt: new Date(),
-        changesSaved: get().changes,
-        file: { ...file, ...update, unsupported: [] },
+        changesSaved: changes,
+        file: { ...file, ...update, splits: false },
       });
     },
   };
@@ -57,9 +58,9 @@ export async function save(options: { overwrite?: boolean } = {}): Promise<void>
   const { file, busy } = get();
   if (!file || busy) return;
   if (!file.handle) return saveAs();
-  if (file.unsupported.length > 0) return set({ dialog: { kind: 'unsupported', parts: listText(file.unsupported) } });
+  if (file.splits) return set({ dialog: { kind: 'splits' } });
+  const job = startSave(); // first: closing a dialog shows the outcome that waits for it
   set({ busy: 'saving', dialog: null });
-  const job = startSave();
   const outcome = await saveToHandle(file.handle, job.bytes, options.overwrite ? undefined : file.lastModified);
   if (!job.current()) return;
   if (outcome.kind === 'saved') return job.done({ lastModified: outcome.lastModified });
@@ -69,13 +70,38 @@ export async function save(options: { overwrite?: boolean } = {}): Promise<void>
     console.error('Save failed', outcome.error);
     dialog = { kind: outcome.kind, detail: errorDetail(outcome.error) };
   }
-  set({ busy: null, dialog });
+  set({ busy: null });
+  showWhenFree(dialog, job.current);
 }
 
-/** "Save anyway": the user accepts that Save removes content ExcelJS can't keep. */
+let stopWaiting = () => {};
+
+/** Shows a save's outcome once no dialog is open: one the user has opened meanwhile keeps what was typed there. */
+function showWhenFree(dialog: Dialog, current: () => boolean): void {
+  if (!get().dialog) return set({ dialog });
+  stopWaiting = useStore.subscribe((s) => {
+    if (s.dialog) return;
+    stopWaiting();
+    if (current()) set({ dialog });
+  });
+}
+
+/** The workbook couldn't be made for a Save as… or a download: as for Save (§3.5), the download of the data is the way out. */
+function cantBuild(err: unknown, current: () => boolean): void {
+  set({ busy: null });
+  showWhenFree({ kind: 'buildFailed', detail: errorDetail(err) }, current);
+}
+
+/** A Save as… or a download that failed (§10). */
+function failed(err: unknown, current: () => boolean): void {
+  set({ busy: null });
+  showWhenFree({ kind: 'error', title: "Couldn't save the file", message: errorText(err) }, current);
+}
+
+/** "Save anyway": the user accepts that Save splits merged cells. */
 export function saveAnyway(): Promise<void> {
   const { file } = get();
-  if (file) set({ file: { ...file, unsupported: [] } });
+  if (file) set({ file: { ...file, splits: false } });
   return save();
 }
 
@@ -93,11 +119,7 @@ export async function saveAs(options: { copy?: boolean } = {}): Promise<void> {
   set({ dialog: null });
   if (!canSaveInPlace || pickersBlocked()) return saveByDownload(job, name);
   // "Saving…" once a file is picked, not while the user is still choosing a folder.
-  const bytes = () => {
-    set({ busy: 'saving' });
-    return job.bytes();
-  };
-  const outcome = await saveAsFile(name, bytes, file.handle);
+  const outcome = await saveAsFile(name, job.bytes, file.handle, () => job.current() && set({ busy: 'saving' }));
   if (!job.current()) return;
   switch (outcome.kind) {
     case 'cancelled':
@@ -105,12 +127,13 @@ export async function saveAs(options: { copy?: boolean } = {}): Promise<void> {
     case 'blocked':
       set({ fallback: true });
       return saveByDownload(job, name);
+    case 'buildFailed':
     case 'failed':
       console.error('Save as failed', outcome.error);
-      return showError("Couldn't save the file", errorText(outcome.error));
+      return (outcome.kind === 'failed' ? failed : cantBuild)(outcome.error, job.current);
     case 'saved': {
       job.done({ name: outcome.handle.name, handle: outcome.handle, lastModified: outcome.lastModified });
-      const told = outcome.same && sameFileText(file.name, !!options.copy, file.unsupported);
+      const told = outcome.same && sameFileText(file.name, !!options.copy, file.splits);
       if (told) showToast(told);
       set({ recent: outcome.handle });
       await saveRecent(outcome.handle);
@@ -120,22 +143,24 @@ export async function saveAs(options: { copy?: boolean } = {}): Promise<void> {
 
 /**
  * Save as… onto the open file, which the picker had already emptied: no conflict check or confirm could still help,
- * so the toast says what happened. Null when there is nothing to tell (a plain Save as… with nothing removed).
+ * so the toast says what happened. Null when there is nothing to tell (a plain Save as… without merged cells).
  */
-export function sameFileText(name: string, copy: boolean, removed: readonly string[]): string | null {
+export function sameFileText(name: string, copy: boolean, splits: boolean): string | null {
   const parts = copy ? [`You chose ${name} itself, so your plan was saved there.`] : [];
-  if (removed.length > 0) parts.push(`Saving removed ${listText(removed)} from ${copy ? 'it' : name}, which Gantt Planner can't keep.`);
+  if (splits) parts.push('The merged cells in Tasks were split.');
   return parts.length > 0 ? parts.join(' ') : null;
 }
 
 /** Fallback save (§3.5): the browser downloads the workbook; the download becomes the open file (no handle). */
 async function saveByDownload(job: ReturnType<typeof startSave>, name: string): Promise<void> {
   set({ busy: 'saving' });
+  let bytes: Uint8Array<ArrayBuffer> | undefined;
   try {
-    download(name, await job.bytes());
+    bytes = await job.bytes();
+    download(name, bytes);
   } catch (err) {
     console.error('Save failed', err);
-    if (job.current()) showError("Couldn't save the file", errorText(err));
+    if (job.current()) (bytes ? failed : cantBuild)(err, job.current);
     return;
   }
   job.done({ name, handle: undefined, lastModified: undefined });
@@ -156,7 +181,8 @@ export async function recoveryBytes(plan: Plan, file: FileSession | null): Promi
     }
   }
   const workbook = createTemplate(plan.holidays);
-  writePlan(workbook, plan, result, emptyLayout(), new Date());
+  const tasks = plan.tasks.map((task) => ({ ...task, source: undefined })); // the rows of the opened file, by its columns
+  writePlan(workbook, { ...plan, tasks }, result, emptyLayout(), new Date());
   return workbookBytes(workbook);
 }
 

@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { GRID_WIDTH, TASK_WIDTH } from '../../src/config';
+import { GRID_WIDTH, SHEET_ROOM, TASK_WIDTH } from '../../src/config';
 import { visibleColumns } from '../../src/ui/grid/columns';
 import { maxPane, paneWidth, savedTaskWidth, taskDrag, taskExtra, taskMin } from '../../src/ui/grid/gridWidth';
 
@@ -12,17 +13,17 @@ interface Saved {
   /** The splitter's width for this mode; null: the pane fits its columns. */
   base: number | null;
 }
-function drawn({ taskWidth, base }: Saved, workspace = 1440) {
+function drawn({ taskWidth, base }: Saved, workspace = 1440, room?: number) {
   const extra = taskExtra(taskWidth);
   const width = base ?? OTHERS + 200;
-  const pane = paneWidth(width, extra, workspace);
+  const pane = paneWidth(width, extra, workspace, room);
   const least = taskMin(pane, extra, width);
   return { pane, least, task: Math.max(least, pane - OTHERS) };
 }
 /** Drags the Task heading's edge by `dx` from what is drawn. */
-function drag(saved: Saved, dx: number, workspace = 1440): Saved {
-  const { task, least } = drawn(saved, workspace);
-  const start = taskDrag(task, least, saved.base);
+function drag(saved: Saved, dx: number, workspace = 1440, room?: number): Saved {
+  const { task, least, pane } = drawn(saved, workspace, room);
+  const start = taskDrag(task, least, saved.base, pane, OTHERS + 200);
   return { taskWidth: savedTaskWidth(start.from + dx), base: start.saved };
 }
 
@@ -49,11 +50,31 @@ describe('the Task column', () => {
   it('never jumps when a drag starts, whatever is saved and however wide the window is', () => {
     for (const taskWidth of [null, 260, 420, 800])
       for (const base of [null, 320, 500, 640, 700, 900])
-        for (const workspace of [900, 1280, 1440, 1920]) {
-          const before = drawn({ taskWidth, base }, workspace);
-          const after = drawn(drag({ taskWidth, base }, 0, workspace), workspace);
-          expect([after.task, after.pane], `${taskWidth} ${base} ${workspace}`).toEqual([before.task, before.pane]);
-        }
+        for (const workspace of [900, 1280, 1440, 1920])
+          for (const room of [undefined, SHEET_ROOM]) {
+            const before = drawn({ taskWidth, base }, workspace, room);
+            const after = drawn(drag({ taskWidth, base }, 0, workspace, room), workspace, room);
+            expect([after.task, after.pane], `${taskWidth} ${base} ${workspace} ${room}`).toEqual([before.task, before.pane]);
+          }
+  });
+
+  it('moves at once to the left too, where the window or an open drawer cuts the pane off', () => {
+    const wide = { taskWidth: 580, base: 900 }; // 1280 px wide: 200 px of the pane out of sight
+    expect(drawn(wide, 1280)).toEqual({ pane: 1080, least: 580, task: 580 });
+    expect(drawn(drag(wide, -20, 1280), 1280)).toEqual({ pane: 1060, least: 560, task: 560 });
+    for (const taskWidth of [null, 260, 420, 580, 800])
+      for (const base of [null, 320, 500, 640, 700, 900])
+        for (const workspace of [900, 960, 1280, 1440, 1920])
+          for (const room of [undefined, SHEET_ROOM]) {
+            const before = drawn({ taskWidth, base }, workspace, room);
+            const after = drawn(drag({ taskWidth, base }, -20, workspace, room), workspace, room);
+            expect(before.task - after.task, `${taskWidth} ${base} ${workspace} ${room}`).toBe(Math.min(20, before.task - TASK_WIDTH.min));
+          }
+  });
+
+  it('takes only spare width from the pane: what the window or the drawer cuts off is there again with more room', () => {
+    for (const dx of [-24, 0, 24]) expect(drag({ taskWidth: 660, base: 700 }, dx, 1280, SHEET_ROOM)).toEqual({ taskWidth: 660 + dx, base: 700 });
+    expect(drag({ taskWidth: 580, base: 900 }, -20, 1280)).toEqual({ taskWidth: 560, base: 700 }); // 200 px more than its columns need
   });
 
   it('moves by as much as the pointer while there is room', () => {
@@ -75,6 +96,20 @@ describe('the Task column', () => {
     expect(usual.map((c) => c.width)).toEqual([40, TASK_WIDTH.min, 116, 96]);
     expect(wide.map((c) => c.width)).toEqual([40, 420, 116, 96]);
     expect(visibleColumns(['start'], true, 420).map((c) => c.width)).toEqual([40, 420, visibleColumns(['start'], true)[2]!.width]);
+  });
+});
+
+describe('the drawer and the Issues panel — §7.1, §7.3', () => {
+  it('never cover the grid: it is drawn as wide as leaves them their room', () => {
+    for (const workspace of [960, 1024, 1280, 1440])
+      for (const base of [null, 320, 576, 900])
+        for (const taskWidth of [null, 660]) expect(workspace - drawn({ taskWidth, base }, workspace, SHEET_ROOM).pane).toBeGreaterThanOrEqual(SHEET_ROOM);
+    expect(drawn({ taskWidth: 660, base: 700 }, 1280).pane).toBe(1080); // closed: the width it had
+  });
+
+  it('their room is their width in tokens.css and the splitter', () => {
+    const [, sheet] = /--drawer-w: (\d+)px/.exec(readFileSync(new URL('../../src/styles/tokens.css', import.meta.url), 'utf8'))!;
+    expect(SHEET_ROOM).toBe(Number(sheet) + 5);
   });
 });
 

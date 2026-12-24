@@ -1,11 +1,11 @@
 // Main view (SPEC §7.3): header, KPI strip, toolbar, then the grid and the Gantt side by side, sharing the vertical
 // scroll. A splitter sets the grid width. The drawer and the Issues panel slide over the Gantt side.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
-import { GRID_WIDTH, ROW_HEIGHTS, TIMELINE_HEIGHT } from '../../config';
+import { GRID_WIDTH, ROW_HEIGHTS, SHEET_ROOM, TASK_WIDTH, TIMELINE_HEIGHT } from '../../config';
 import { planCalendar } from '../../engine/compute';
 import type { ComputeResult, Plan } from '../../engine/types';
 import { assigneeInfo, assigneeNames, rowsOf, shownRows } from '../../store/selectors';
-import { setGridWidth, setTaskWidth, todayISO, useStore } from '../../store/store';
+import { setGridWidth, setTaskWidth, useStore } from '../../store/store';
 import { TaskDrawer } from '../drawer/TaskDrawer';
 import { Gantt, LABEL_ROOM, rowDates } from '../gantt/Gantt';
 import { ganttRange, hoursOf, makeScale, type GanttScale } from '../gantt/scale';
@@ -14,6 +14,7 @@ import { autoGridWidth, columnsWidth, visibleColumns } from '../grid/columns';
 import { clamp, maxPane, paneWidth, savedTaskWidth, taskDrag, taskExtra, taskMin } from '../grid/gridWidth';
 import { GRID_ID } from '../common/focus';
 import { useDragX } from '../common/useDragX';
+import { useToday } from '../common/useToday';
 import { Header } from '../header/Header';
 import { IssuesPanel } from '../issues/IssuesPanel';
 import { KpiStrip } from '../kpi/KpiStrip';
@@ -73,16 +74,29 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const ganttPane = useRef<HTMLDivElement>(null);
   const ganttWidth = useWidth(ganttPane);
   const workspaceWidth = useWidth(workspace);
+  const today = useToday();
 
   const { project } = plan;
+  const hours = hoursOf(project.time);
+  const maxId = Math.max(0, ...plan.tasks.map((t) => t.id));
+  const shownColumns = (taskWidth?: number) => visibleColumns(columns[project.mode], hours !== undefined, taskWidth, maxId);
+  const fit = columnsWidth(shownColumns());
   // §7.3: the grid fits its visible columns (up to 60 % of the window) until the splitter sets a width for this mode,
-  // and grows by what the Task column was widened (§7.7).
-  const base = gridWidth[project.mode] ?? autoGridWidth(columnsWidth(visibleColumns(columns[project.mode], project.time?.unit === 'Hours')), workspaceWidth);
+  // and grows by what the Task column was widened (§7.7). The drawer and the Issues panel lie over the Gantt only: while
+  // one is open the grid is drawn narrower where it has to be; its own width stays, and comes back.
+  const base = gridWidth[project.mode] ?? autoGridWidth(fit, workspaceWidth);
   const extra = taskExtra(taskWidth);
-  const pane = paneWidth(base, extra, workspaceWidth);
+  const room = drawerId !== null || panel === 'issues' ? SHEET_ROOM : undefined;
+  const pane = paneWidth(base, extra, workspaceWidth, room);
+  // The splitter asks for a pane `width`. A move that leaves the pane as it is drawn, cut off by the window or the drawer,
+  // leaves its saved width too.
+  const setPane = (width: number) => {
+    const next = clamp(width - extra, GRID_WIDTH.min, GRID_WIDTH.max);
+    setGridWidth(project.mode, paneWidth(next, extra, workspaceWidth, room) === pane ? gridWidth[project.mode] : next);
+  };
   const taskLeast = taskMin(pane, extra, base);
   const resizeTask = (drawn: number) => {
-    const { from, saved } = taskDrag(drawn, taskLeast, gridWidth[project.mode]);
+    const { from, saved } = taskDrag(drawn, taskLeast, gridWidth[project.mode], pane, fit);
     return { from, to: (width: number) => setTaskWidth(savedTaskWidth(width), { [project.mode]: saved }) };
   };
   const all = useMemo(() => rowsOf(plan, result), [plan, result]);
@@ -92,7 +106,6 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   const suggestions = useMemo(() => assigneeNames(plan), [plan]);
   const calendar = useMemo(() => planCalendar({ project, holidays: plan.holidays }), [project, plan.holidays]);
   const range = useMemo(() => ganttRange(rowDates(all), project.statusDate, calendar), [all, project.statusDate, calendar]);
-  const hours = hoursOf(project.time);
   const scale = useMemo(() => makeScale(range.start, range.end, zoom, Math.max(200, ganttWidth - LABEL_ROOM), hours), [range, zoom, ganttWidth, hours]);
 
   // Another file or a new plan (session + 1) starts at the first row and column: the panes stay mounted, so they'd
@@ -108,7 +121,10 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
   // Not on every recompute, so the user's own scrolling isn't undone.
   const target = project.mode === 'Track' ? project.statusDate : result.summary.plannedStart;
   const measured = ganttWidth > 0;
-  const lastLeft = useRef(0); // the pane's scrollLeft as onScroll last saw it: a zoom-out clamps it before the effect runs
+  const lastLeft = useRef(0); // the pane's scrollLeft as onScroll last saw it: a chart drawn shorter clamps it before the effects run
+  const lastTop = useRef(0); // and its scrollTop
+  const aimAgain = useRef(false); // the pane went to its date while its width was about to change
+  const owed = useRef(0); // px the range's start moved right that the pane, at its left end, couldn't follow
   const shown = useRef<{ scale: GanttScale; session: typeof session; mode: typeof project.mode; measured: boolean } | null>(null); // before this render
   useLayoutEffect(() => {
     const pane = ganttPane.current;
@@ -117,10 +133,46 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
     const zoomOnly = before !== null && before.session === session && before.mode === project.mode && before.measured === measured;
     const couldScroll = before !== null && before.scale.width + LABEL_ROOM > pane.clientWidth + 1;
     pane.scrollLeft = zoomOnly && couldScroll ? keepCentre(before.scale, scale, lastLeft.current, pane.clientWidth) : quarterIn(scale.x(target), pane.clientWidth);
+    aimAgain.current = !(zoomOnly && couldScroll) && pane.clientWidth !== ganttWidth;
+    owed.current = 0;
   }, [session, zoom, project.mode, measured]);
+  // On open and on a mode change the grid's width changes too, and with it, a moment later, the Fit scale: once more then.
+  useLayoutEffect(() => {
+    const pane = ganttPane.current;
+    if (!pane || !aimAgain.current || pane.clientWidth !== ganttWidth) return;
+    aimAgain.current = false;
+    pane.scrollLeft = quarterIn(scale.x(target), pane.clientWidth);
+  }, [ganttWidth]);
+  // The first bar moved, so the range starts on another day: what is on screen stays there. What the pane couldn't follow
+  // is made up when the start comes back (Undo), or the first bar would end up out of view.
+  useLayoutEffect(() => {
+    const pane = ganttPane.current;
+    const before = shown.current;
+    if (!pane || !before || before.session !== session || before.mode !== project.mode || before.scale.px !== scale.px) return;
+    if (before.scale.start === scale.start) return;
+    const left = Math.max(pane.scrollLeft, lastLeft.current) - owed.current + scale.x(before.scale.start);
+    pane.scrollLeft = left;
+    lastLeft.current = pane.scrollLeft;
+    owed.current = Math.max(0, -left);
+  }, [scale.start]);
   useLayoutEffect(() => {
     shown.current = { scale, session, mode: project.mode, measured }; // after the effect above, which needs the old scale
   });
+
+  // Another row height (§7.6 Density): the rows in view stay in view, the selected one where it is, else the first one at the top.
+  // Both panes at once, as either may be clamped by now.
+  const drawnHeight = useRef(rowHeight);
+  useLayoutEffect(() => {
+    const [grid, gantt] = [gridPane.current, ganttPane.current];
+    const old = drawnHeight.current;
+    drawnHeight.current = rowHeight;
+    if (!grid || !gantt || old === rowHeight) return;
+    const top = Math.max(gantt.scrollTop, lastTop.current);
+    const room = gantt.clientHeight - TIMELINE_HEIGHT - 1; // under the header and its rule
+    const i = rows.findIndex((row) => row.task.id === selection.at(-1));
+    const shows = i * old >= top && (i + 1) * old <= top + room;
+    grid.scrollTop = gantt.scrollTop = shows ? Math.max(top + i * (rowHeight - old), (i + 1) * rowHeight - room) : (top / old) * rowHeight;
+  }, [rowHeight]);
 
   // Bring the focused task into view when asked (Issues panel, successors), not on every selection.
   useEffect(() => {
@@ -131,20 +183,27 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
     pane.scrollLeft = revealLeft(rows[i]!.r, project.mode, scale, pane.clientWidth); // the bar as drawn in this mode
   }, [reveal]);
 
-  // The panes scroll together vertically (the grid can scroll itself to keep its active cell in view).
+  // The panes scroll together vertically (the grid can scroll itself to keep its active cell in view). A pane that is
+  // where the other one put it has nothing to answer: by then the other may be further on (a held arrow key).
+  const put = useRef(new Map<HTMLElement, number>());
   const follow = (from: RefObject<HTMLDivElement | null>, to: RefObject<HTMLDivElement | null>) => () => {
-    if (from.current && to.current && to.current.scrollTop !== from.current.scrollTop) to.current.scrollTop = from.current.scrollTop;
+    const [a, b] = [from.current, to.current];
+    if (!a || !b || put.current.get(a) === a.scrollTop) return;
+    put.current.delete(a);
+    b.scrollTop = a.scrollTop;
+    put.current.set(b, b.scrollTop);
   };
 
   return (
-    <main className="workspace" ref={workspace}>
+    <main className="workspace" ref={workspace} style={{ '--grid-pane': `${pane}px` } as CSSProperties}>
       <div
         className="pane pane-grid"
         ref={gridPane}
         style={{ width: pane }}
         onScroll={follow(gridPane, ganttPane)}
         onWheel={(e) => {
-          if (ganttPane.current && e.deltaY) ganttPane.current.scrollTop += e.deltaY;
+          // Shift + wheel scrolls sideways and Ctrl + wheel zooms the page: the rows stay.
+          if (ganttPane.current && e.deltaY && !e.shiftKey && !e.ctrlKey) ganttPane.current.scrollTop += e.deltaY;
         }}
       >
         <Grid
@@ -152,8 +211,8 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
           rows={rows}
           tasks={plan.tasks}
           mode={project.mode}
-          shown={columns[project.mode]}
-          taskWidth={taskLeast}
+          columns={shownColumns(taskLeast)}
+          taskWidth={Math.max(taskLeast, pane - (fit - TASK_WIDTH.min))}
           onResizeTask={resizeTask}
           info={info}
           suggestions={suggestions}
@@ -165,15 +224,19 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
       <Splitter
         width={pane}
         min={GRID_WIDTH.min + extra}
-        max={maxPane(extra, workspaceWidth)}
-        onChange={(width) => setGridWidth(project.mode, clamp(width - extra, GRID_WIDTH.min, GRID_WIDTH.max))}
+        max={maxPane(extra, workspaceWidth, room)}
+        onChange={setPane}
         onFit={() => setGridWidth(project.mode, null)}
       />
       <div
         className="pane pane-gantt"
         ref={ganttPane}
+        // What the grid gives up to the drawer stays out of the Gantt pane: a wider one would scroll a chart at its end back.
+        style={{ marginRight: paneWidth(base, extra, workspaceWidth) - pane }}
         onScroll={(e) => {
           lastLeft.current = e.currentTarget.scrollLeft;
+          lastTop.current = e.currentTarget.scrollTop;
+          if (lastLeft.current > 0) owed.current = 0; // scrolled since
           follow(ganttPane, gridPane)();
         }}
       >
@@ -185,7 +248,7 @@ function Workspace({ plan, result }: { plan: Plan; result: ComputeResult }) {
           rowHeight={rowHeight}
           statusDate={project.statusDate}
           statusTime={project.statusTime}
-          today={todayISO()}
+          today={today}
           holidays={plan.holidays}
           workingDays={project.workingDays}
           selection={selection}
@@ -233,6 +296,7 @@ function useFocusOnReturn(main: RefObject<HTMLElement | null>, hidden: boolean):
 function Splitter({ width, min, max, onChange, onFit }: { width: number; min: number; max: number; onChange: (width: number) => void; onFit: () => void }) {
   const { dragging, start } = useDragX();
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt+Shift+→ indents (§7.12)
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault(); // the page doesn't scroll as well
       onChange(width + (e.key === 'ArrowLeft' ? -24 : 24));

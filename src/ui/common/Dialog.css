@@ -8,6 +8,7 @@
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-3);
+  overflow-wrap: break-word; /* a long file name without a space, in the title or the text */
 }
 
 .dialog::backdrop {

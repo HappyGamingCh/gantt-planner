@@ -67,7 +67,8 @@ interface FloatingProps {
 
 /**
  * A box fixed next to the cell, outside the grid's clipping: under it, or above when it only fits there. It
- * follows the cell while the grid scrolls. Clicks inside don't reach the cell under it.
+ * follows the cell while the grid scrolls. Clicks inside don't reach the cell under it, and a press on its text or a gap
+ * leaves the focus in its box, so Enter, Tab and Esc go on working.
  */
 export function Floating({ anchor, className, role, label, id, children, onLeave, onAnchorLost }: FloatingProps) {
   const marker = useRef<HTMLSpanElement>(null); // in the cell, so the box can find it
@@ -129,6 +130,10 @@ export function Floating({ anchor, className, role, label, id, children, onLeave
           role={role}
           aria-label={label}
           style={style}
+          onPointerDown={(e) => e.stopPropagation()} // no row drag either
+          onMouseDown={(e) => {
+            if (!(e.target as Element).closest('input, button')) e.preventDefault();
+          }}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >

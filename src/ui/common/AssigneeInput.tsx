@@ -4,6 +4,7 @@
 // name becomes a resource when the plan is saved.
 import { useId, useRef, useState } from 'react';
 import { addNames } from './assignees';
+import { leaveToSheet } from './focus';
 
 export function AssigneeInput({
   names,
@@ -31,6 +32,7 @@ export function AssigneeInput({
 }) {
   const [text, setText] = useState(initialText ?? '');
   const cancelled = useRef(false);
+  const box = useRef<HTMLInputElement>(null);
   const listId = useId();
   const type = (value: string) => {
     setText(value);
@@ -43,21 +45,31 @@ export function AssigneeInput({
     type('');
     return next;
   };
+  /** By position: Excel may have a name twice. The × goes with its chip, so the box takes the focus. */
+  const remove = (i: number) => {
+    onChange(names.filter((_, j) => j !== i));
+    box.current?.focus();
+  };
   return (
     <div className="assignee-input">
-      {names.map((name) => (
-        <span key={name} className="tag tag-edit">
-          {name}
-          <button type="button" aria-label={`Remove ${name}`} onClick={() => onChange(names.filter((n) => n !== name))}>
+      {names.map((name, i) => (
+        <span key={`${i}-${name}`} className="tag tag-edit">
+          <span className="tag-name" title={name}>
+            {name}
+          </span>
+          <button type="button" aria-label={`Remove ${name}`} onClick={() => remove(i)}>
             ×
           </button>
         </span>
       ))}
       <input
+        ref={box}
         value={text}
         list={listId}
         autoFocus={autoFocus}
         aria-label="Add assignee"
+        // In the drawer the names are saved as they come and go: with no text of its own, the box leaves Ctrl+Z to the plan.
+        data-undo={onCancel || text !== '' ? undefined : 'plan'}
         placeholder={names.length === 0 ? 'Add a name' : '+ Add'}
         onChange={(e) => {
           // A suggestion picked from the list, or a pasted list ("ACME, ThermCo"), is added at once.
@@ -89,9 +101,9 @@ export function AssigneeInput({
             if (onCancel) {
               e.stopPropagation();
               onCancel();
-            } else e.currentTarget.blur();
-          } else if (e.key === 'Backspace' && text === '' && names.length > 0) {
-            onChange(names.slice(0, -1));
+            } else leaveToSheet(e.currentTarget);
+          } else if (e.key === 'Backspace' && !e.repeat && text === '' && names.length > 0) {
+            onChange(names.slice(0, -1)); // a press of its own: held down to clear the text, the key stops there
           }
         }}
       />

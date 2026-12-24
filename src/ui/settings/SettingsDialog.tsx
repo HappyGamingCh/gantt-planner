@@ -1,14 +1,14 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ALL_WEEKDAYS } from '../../engine/calendar';
 import { isPlanDate } from '../../engine/dates';
 import type { Plan } from '../../engine/types';
 import { SHEETS, findSheet, holidaysWithoutDate, resourcesWithoutName } from '../../excel/schema';
 import { parseWorkingDays } from '../../excel/workingDays';
-import { DATE_RANGE_MESSAGE, rootsOnProjectStart } from '../../store/edit';
-import { applySettings, firstNameProblem, resourceDrafts, sortedHolidays, type SettingsTab } from '../../store/settings';
+import { DATE_RANGE_MESSAGE, firstDay, rootsOnProjectStart } from '../../store/edit';
+import { applySettings, firstNameProblem, resourceDrafts, sortedHolidays, type SettingsTab, type TextField } from '../../store/settings';
 import { closeDialog, showToast, useStore } from '../../store/store';
 import { Dialog } from '../common/Dialog';
-import { CalendarTab } from './CalendarTab';
+import { addTyped, CalendarTab, halfTyped, NOTHING_TYPED } from './CalendarTab';
 import { draftTime, GeneralTab, generalTimeDraft, type GeneralDraft } from './GeneralTab';
 import { ResourcesTab } from './ResourcesTab';
 import './Settings.css';
@@ -21,7 +21,8 @@ const TABS: readonly { id: SettingsTab; label: string }[] = [
 
 /**
  * Settings (SPEC §7.14), opened from More › Project settings…, Calendar… or Resources… on that tab. Every tab edits
- * a draft; Apply applies them all as one undo step, Cancel and Esc drop them.
+ * a draft; Apply applies them all as one undo step, Cancel and Esc drop them. All three stay mounted, so a date typed
+ * only in part is still in its box, and found by Apply, after a look at another tab.
  */
 export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan; tab?: SettingsTab }) {
   const { project } = plan;
@@ -31,14 +32,18 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
   const [general, setGeneral] = useState<GeneralDraft>({ name: project.name, owner: project.owner, projectStart: project.projectStart, moveRoots: true, ...generalTimeDraft(project.time) });
   const [workingDays, setWorkingDays] = useState<number[]>(() => [...(project.workingDays ?? ALL_WEEKDAYS)]);
   const [holidays, setHolidays] = useState(() => sortedHolidays(plan.holidays));
+  const [typed, setTyped] = useState(NOTHING_TYPED);
   const [initialResources] = useState(() => resourceDrafts(plan));
   const [resources, setResources] = useState(initialResources);
   const [showProblems, setShowProblems] = useState(false);
   const [focus, setFocus] = useState<{ id: number; n: number } | null>(null);
+  const [set] = useState(() => new Set<TextField>()); // the fields the user sets, if only to what they show (§4.7)
   const startInput = useRef<HTMLInputElement>(null);
+  const addRow = useRef<HTMLDivElement>(null);
   const ids = useId();
 
   const roots = project.mode === 'Plan' && result ? rootsOnProjectStart(plan, result) : [];
+  const movesTo = isPlanDate(general.projectStart) ? firstDay({ project: { ...project, projectStart: general.projectStart, workingDays }, holidays }) : '';
   // Sheets Save leaves alone (§4.4, §4.5): what is edited there would be gone at the next open.
   const locked = useMemo(() => {
     const sheet = (name: string) => (workbook ? findSheet(workbook, name) : undefined);
@@ -48,29 +53,46 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
   }, [workbook]);
   const unreadDays = project.workingDaysText !== undefined && parseWorkingDays(project.workingDaysText.trim()) === null ? project.workingDaysText.trim() : undefined;
 
+  /** Apply is refused: its tab comes up with the reason in view, which can stand below the part of the tab that shows. */
+  const refuse = (where: SettingsTab, toField?: () => void) => {
+    setTab(where);
+    requestAnimationFrame(() => {
+      document.getElementById(`${ids}-${where}-panel`)?.querySelector('.settings-error')?.scrollIntoView({ block: 'nearest' });
+      toField?.();
+    });
+  };
+
   const apply = () => {
-    // A start outside 1950–2199 (a year typed in part): back on General, the field or a toast says why.
-    if (general.projectStart !== '' && !isPlanDate(general.projectStart)) {
-      if (tab !== 'general') {
-        setTab('general');
-        showToast(DATE_RANGE_MESSAGE);
-      } else if (startInput.current?.reportValidity() !== false) showToast(DATE_RANGE_MESSAGE);
-      return;
+    // A start typed only in part, or outside 1950–2199 (a year typed in part): the field or a toast says why.
+    const start = startInput.current;
+    if (start?.validity.badInput || (general.projectStart !== '' && !isPlanDate(general.projectStart))) {
+      return refuse('general', () => {
+        if (start?.reportValidity() !== false) showToast(DATE_RANGE_MESSAGE);
+      });
     }
     const { time, problem } = draftTime(general, project.time);
     if (problem) {
-      setTab('general');
       showToast(problem);
-      return;
+      return refuse('general');
+    }
+    // Holiday dates typed but not added yet: Apply adds them, or says why it can't, as Add does.
+    let days = holidays;
+    const row = addRow.current;
+    if (halfTyped(row) || typed.from !== '' || typed.to !== '' || typed.description.trim() !== '') {
+      const added = addTyped(holidays, typed, row);
+      if (added.message) {
+        setTyped({ ...typed, message: added.message });
+        return refuse('calendar', () => (row?.querySelector<HTMLInputElement>('input:invalid') ?? row?.querySelector('input'))?.focus());
+      }
+      days = added.list;
     }
     const bad = firstNameProblem(resources);
     if (bad >= 0) {
-      setTab('resources');
       setShowProblems(true);
       setFocus({ id: resources[bad]!.id, n: (focus?.n ?? 0) + 1 });
-      return;
+      return refuse('resources');
     }
-    applySettings({ ...general, workingDays, holidays, initialResources, resources, time });
+    applySettings({ ...general, workingDays, holidays: days, initialResources, resources, time, set });
   };
 
   const onTabKey = (e: KeyboardEvent) => {
@@ -82,6 +104,11 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
     document.getElementById(`${ids}-${next.id}`)?.focus();
   };
 
+  const panel = (id: SettingsTab, content: ReactNode) => (
+    <div className="settings-panel" role="tabpanel" id={`${ids}-${id}-panel`} aria-labelledby={`${ids}-${id}`} hidden={tab !== id}>
+      {content}
+    </div>
+  );
   return (
     <Dialog
       title="Settings"
@@ -101,7 +128,7 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
             role="tab"
             className="settings-tab"
             aria-selected={tab === t.id}
-            aria-controls={`${ids}-panel`}
+            aria-controls={`${ids}-${t.id}-panel`}
             tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
           >
@@ -109,23 +136,26 @@ export function SettingsDialog({ plan, tab: openedOn = 'general' }: { plan: Plan
           </button>
         ))}
       </div>
-      <div className="settings-panel" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${tab}`}>
-        {tab === 'general' && <GeneralTab project={project} roots={roots} draft={general} onChange={setGeneral} onEnter={apply} startInput={startInput} />}
-        {tab === 'calendar' && (
-          <CalendarTab
-            project={project}
-            workingDays={workingDays}
-            onWorkingDays={setWorkingDays}
-            holidays={holidays}
-            onHolidays={setHolidays}
-            holidaysLocked={locked.holidays}
-            unreadDays={unreadDays}
-          />
-        )}
-        {tab === 'resources' && (
-          <ResourcesTab drafts={resources} onDrafts={setResources} tasks={plan.tasks} locked={locked.resources} showProblems={showProblems} focus={focus} />
-        )}
-      </div>
+      {panel('general', <GeneralTab project={project} roots={roots} startsOn={firstDay(plan)} movesTo={movesTo} draft={general} onChange={setGeneral} onSet={(field) => set.add(field)} onEnter={apply} startInput={startInput} />)}
+      {panel(
+        'calendar',
+        <CalendarTab
+          project={project}
+          workingDays={workingDays}
+          onWorkingDays={(days) => {
+            set.add('workingDays');
+            setWorkingDays(days);
+          }}
+          holidays={holidays}
+          onHolidays={setHolidays}
+          typed={typed}
+          onTyped={setTyped}
+          addRow={addRow}
+          holidaysLocked={locked.holidays}
+          unreadDays={unreadDays}
+        />,
+      )}
+      {panel('resources', <ResourcesTab drafts={resources} onDrafts={setResources} tasks={plan.tasks} locked={locked.resources} showProblems={showProblems} focus={focus} />)}
     </Dialog>
   );
 }

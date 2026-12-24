@@ -1,13 +1,13 @@
 // Reading the Project, Resources and Holidays sheets (SPEC §4.2, §4.4, §4.5, §4.7). Never throws on cell content.
-import { hoursPerDayOf } from '../engine/hours';
+import { hoursPerDayOf, midnightEnd } from '../engine/hours';
 import { makeIssue } from '../engine/issues';
 import { parsePredecessors } from '../engine/links';
 import type { Change, Holiday, ISODate, Issue, Project, Resource, Task } from '../engine/types';
-import { cellText, cleanName, formulaText, parseDate, timeOf } from './cells';
-import type { CellValue, Row, Worksheet } from './exceljs';
-import { BUDDHIST_ERA } from './readMessages';
-import { HOLIDAY_HEADERS, PROJECT_FIELDS, RESOURCE_HEADERS, headerColumns, headerKey, resourcesWithoutName, type ProjectField } from './schema';
-import { HOURS_FIELDS, readTimeSettings, type HoursField, type ReadTime } from './timeSettings';
+import { cellText, cleanName, formulaText, isBlank, isUncalculated, parseDate, timeOf } from './cells';
+import { totalsRowOf, valueWithResult, type Cell, type Row, type Worksheet } from './exceljs';
+import { BUDDHIST_ERA, noResultIssue } from './readMessages';
+import { HOLIDAY_HEADERS, PROJECT_FIELDS, RESOURCE_HEADERS, headerColumns, headerKey, resourcesWithoutName, underHeader, valueColumn, type ProjectField } from './schema';
+import { HOURS_FIELDS, TIME_TEXT_KEY, readTimeSettings, writtenTimeValues, type HoursField, type ReadTime } from './timeSettings';
 import { formatWorkingDays, parseWorkingDays } from './workingDays';
 
 /** Where a resource was read from (`Resource.source`): its row, and its name as read (lower case) to check the row still has it. */
@@ -24,16 +24,10 @@ export function readProject(
   changes: Change[],
   issues: Issue[] = [],
 ): Project {
-  const raw = new Map<ProjectField, CellValue>();
-  for (let r = 1; ws && r <= ws.rowCount; r++) {
-    const row = ws.findRow(r);
-    const key = headerKey(cellText(row?.findCell(1)?.value));
-    const field = PROJECT_FIELDS.find((f) => headerKey(f) === key);
-    if (row && field && !raw.has(field)) raw.set(field, row.findCell(2)?.value ?? null);
-  }
+  const raw = projectCells(ws, [...PROJECT_FIELDS, ...HOURS_FIELDS]);
   const { time, bad } = readPlanTime(ws);
-  const value = (field: ProjectField) => raw.get(field) ?? null;
-  const change = (field: ProjectField, from: unknown, to: unknown, kind: Change['kind'], reason: string) =>
+  const value = (field: ProjectField | HoursField) => raw.get(field)?.value ?? null;
+  const change = (field: ProjectField | HoursField, from: unknown, to: unknown, kind: Change['kind'], reason: string) =>
     changes.push({ field, from, to, kind, reason });
 
   const nameText = cellText(value('Project Name'));
@@ -48,7 +42,7 @@ export function readProject(
   const dateField = (field: 'Project Start' | 'Status Date', fallback: ISODate, reason: string) => {
     // =TODAY() / =NOW(): Excel shows today, so the app does too; Save writes it as a date (§4.7).
     const formula = formulaText(value(field));
-    if (/^=\s*(TODAY|NOW)\s*\(\s*\)\s*$/i.test(formula)) {
+    if (isToday(formula)) {
       change(field, formula, today, 'corrected', "Formula: today's date is used, and Save writes it as a date");
       return today;
     }
@@ -83,20 +77,24 @@ export function readProject(
   }
   // §4.7, §5.14: the unit and working hours; text that can't be read is written back as typed until set in the app.
   if (time) project.time = time;
-  for (const b of bad) issues.push(makeIssue('W_BAD_HOURS', { field: b.field, text: b.text, fallback: b.fallback }));
+  // All four, though a days plan uses only the unit: Settings can switch it, so what applies is worked out as the plan stands (problems()).
+  for (const b of bad) issues.push({ ...makeIssue('W_BAD_HOURS', { field: b.field, text: b.text, fallback: b.fallback }), field: TIME_TEXT_KEY[b.field] });
   if (bad.length > 0) project.timeText = Object.fromEntries(bad.map((b) => [TIME_TEXT_KEY[b.field], b.text]));
   if (time?.unit === 'Hours') {
-    const statusTime = timeOf(value('Status Date'));
+    // =NOW() has the time of Excel's last calculation, not today's: no time, so the end of the day.
+    const statusTime = isToday(formulaText(value('Status Date'))) ? undefined : midnightEnd(timeOf(value('Status Date')), time);
     if (statusTime !== undefined) project.statusTime = statusTime;
   }
   // Any other formula: its last value is used and Save writes that value (§4.8), so the formula goes. Say so (§5.3).
-  const values: [ProjectField, string][] = [
+  const hours = time && writtenTimeValues(time); // without a unit Save leaves the hours fields alone
+  const values: [ProjectField | HoursField, unknown][] = [
     ['Project Name', project.name],
     ['Owner', project.owner],
     ['Project Start', projectStart],
     ['Status Date', statusDate],
     ['Mode', mode],
     ['Working Days', daysText],
+    ...(hours ? HOURS_FIELDS.map((f): [HoursField, unknown] => [f, project.timeText?.[TIME_TEXT_KEY[f]] ?? hours[f] ?? undefined]) : []),
   ];
   for (const [field, to] of values) {
     const formula = formulaText(value(field));
@@ -107,18 +105,31 @@ export function readProject(
   return project;
 }
 
-const TIME_TEXT_KEY = { 'Duration Unit': 'unit', 'Hours per Day': 'hoursPerDay', 'Work Starts': 'workStart', Break: 'break' } as const;
+/** `=TODAY()` or `=NOW()` and nothing else. */
+const isToday = (formula: string) => /^=\s*(TODAY|NOW)\s*\(\s*\)\s*$/i.test(formula);
 
-/** The plan's unit and working hours from the Project sheet (§4.7); read before the tasks, whose times depend on them. */
-export function readPlanTime(ws: Worksheet | undefined): ReadTime {
-  const raw = new Map<HoursField, CellValue>();
+/** The value cells of the Project sheet's fields (§4.2); of a field given twice, the first. */
+function projectCells<F extends string>(ws: Worksheet | undefined, fields: readonly F[]): Map<F, Cell | undefined> {
+  const cells = new Map<F, Cell | undefined>();
   for (let r = 1; ws && r <= ws.rowCount; r++) {
     const row = ws.findRow(r);
     const key = headerKey(cellText(row?.findCell(1)?.value));
-    const field = HOURS_FIELDS.find((f) => headerKey(f) === key);
-    if (row && field && !raw.has(field)) raw.set(field, row.findCell(2)?.value ?? null);
+    const field = fields.find((f) => headerKey(f) === key);
+    if (row && field !== undefined && !cells.has(field)) cells.set(field, row.findCell(valueColumn(row)));
   }
-  return readTimeSettings((f) => raw.get(f));
+  return cells;
+}
+
+/** Whether the app has saved the file before: Last Saved has a value (§4.2). */
+export const savedBefore = (ws: Worksheet | undefined): boolean => !isBlank(projectCells(ws, ['Last Saved']).get('Last Saved')?.value ?? null);
+
+/** The plan's unit and working hours from the Project sheet (§4.7); read before the tasks, whose times depend on them. */
+export function readPlanTime(ws: Worksheet | undefined): ReadTime {
+  const raw = projectCells(ws, HOURS_FIELDS);
+  return readTimeSettings((f) => {
+    const cell = raw.get(f);
+    return cell && valueWithResult(cell);
+  });
 }
 
 /** Earliest Planned Start of tasks without valid predecessors (§4.2). */
@@ -146,11 +157,16 @@ export function readResources(ws: Worksheet | undefined, issues: Issue[]): Resou
     return c === undefined ? '' : cellText(row.findCell(c)?.value).trim();
   };
   const seen = new Set<string>();
+  const waiting: number[] = [];
   const resources: Resource[] = [];
+  const totalsRow = totalsRowOf(ws, nameCol);
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.findRow(r);
-    const name = row ? cleanName(cellText(row.findCell(nameCol)?.value)) : '';
-    if (!row || name === '' || seen.has(name.toLowerCase())) continue;
+    const cell = row?.findCell(nameCol);
+    if (!row || !cell || r === totalsRow || underHeader(cell)) continue;
+    if (isUncalculated(valueWithResult(cell))) waiting.push(r);
+    const name = cleanName(cellText(cell.value));
+    if (name === '' || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     const resource: Resource = { name, source: { row: r, key: name.toLowerCase() } satisfies ResourceSource };
     const type = (['Person', 'Team', 'Contractor'] as const).find((t) => t.toLowerCase() === text(row, 'Type').toLowerCase());
@@ -159,6 +175,7 @@ export function readResources(ws: Worksheet | undefined, issues: Issue[]): Resou
     if (/^#[0-9a-f]{6}$/i.test(color)) resource.color = color.toUpperCase();
     resources.push(resource);
   }
+  if (waiting.length > 0) issues.push(noResultIssue(ws, new Map([[nameCol, waiting]])));
   return resources;
 }
 
@@ -178,17 +195,25 @@ export function readHolidays(ws: Worksheet | undefined, date1904: boolean, issue
     if (n > 0) issues.push(makeIssue('W_HOLIDAYS_NO_HEADER', { n }));
     return [];
   }
+  const waiting: number[] = [];
   const holidays: Holiday[] = [];
+  const totalsRow = totalsRowOf(ws, dateCol);
   for (let r = 2; r <= ws.rowCount; r++) {
+    if (r === totalsRow) continue;
     const row = ws.findRow(r);
-    const value = row?.findCell(dateCol)?.value ?? null;
-    // A Buddhist-era year is read silently: the sheet is never written, so a Change would mark every open unsaved.
+    const cell = row?.findCell(dateCol);
+    if (!cell || underHeader(cell)) continue;
+    if (isUncalculated(valueWithResult(cell))) waiting.push(r);
+    const { value } = cell;
+    // A Buddhist-era year is read silently: Save never rewrites a holiday the user didn't change (§4.5), so a Change
+    // would mark every open unsaved.
     const p = parseDate(value, date1904);
     if (p.bad) issues.push(makeIssue('W_BAD_HOLIDAY', { n: r, text: cellText(value).trim() }));
-    if (row && p.value !== undefined) {
-      const description = descriptionCol === undefined ? '' : cellText(row.findCell(descriptionCol)?.value).trim();
+    if (p.value !== undefined) {
+      const description = descriptionCol === undefined ? '' : cellText(row!.findCell(descriptionCol)?.value).trim();
       holidays.push({ date: p.value, description });
     }
   }
+  if (waiting.length > 0) issues.push(noResultIssue(ws, new Map([[dateCol, waiting]])));
   return holidays;
 }

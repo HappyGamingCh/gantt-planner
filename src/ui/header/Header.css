@@ -78,6 +78,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   margin: 6px 0 0; /* onto the caption row (y 36–54) */
   color: var(--text-2);
   font-size: var(--fs-sm);
@@ -85,9 +86,18 @@
   white-space: nowrap;
 }
 
-.file-name {
+/* The file name gives way, the one in "Opening plan.xlsx…" too, and fallback mode's hint (§3.5); the save state never
+   does, so it can't run over the mode caption */
+.file-name,
+.file-opening,
+.file-hint {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.file-chip > :not(.file-name, .file-opening, .file-hint) {
+  flex: none;
 }
 
 /* Unsaved changes (--risk as a graphic on white only: 3.19:1) */
@@ -212,14 +222,9 @@
   transition: background-color var(--ease);
 }
 
-.status-date .btn-link:hover:not(:disabled) {
+.status-date .btn-link:hover:not([aria-disabled='true']) {
   background: var(--accent-softer);
   text-decoration: none;
-}
-
-.status-date .btn-link:disabled {
-  background: none;
-  color: var(--text-disabled);
 }
 
 .status-date-hint {
@@ -247,7 +252,6 @@
   transition: box-shadow var(--ease);
 }
 
-/* The 24 px pill centred on the 32 px control row */
 /* Print Gantt (§9.4): its name, or below 1100 px its printer icon, so the name and file chip keep their room */
 .header-print > svg {
   display: none;
@@ -266,8 +270,47 @@
   .header-print-label {
     display: none;
   }
+
+  .header {
+    gap: var(--sp-3);
+  }
+
+  .header-actions {
+    gap: 6px;
+  }
+
+  .segmented-mode button {
+    padding: 0 10px;
+  }
 }
 
+/* Near the 960 px minimum an hours plan with an Issues badge leaves the file name no room at all: the buttons give some */
+@media (max-width: 1009px) {
+  .header-actions {
+    gap: var(--sp-1);
+  }
+
+  .header-actions > .btn:not(.header-print) {
+    padding: 0 var(--sp-2);
+  }
+}
+
+/* An hours plan's date and time leave the file chip too little room beside the label: it goes, for the eye only */
+@media (max-width: 1199px) {
+  .status-date-hours {
+    grid-template-columns: auto auto;
+  }
+
+  .status-date-hours .status-date-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* The 24 px pill centred on the 32 px control row */
 .header-actions > .issues-badge {
   margin-top: var(--sp-1);
 }

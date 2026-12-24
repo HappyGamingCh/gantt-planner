@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_DAYS } from '../../src/config';
+import { createCalendar } from '../../src/engine/calendar';
+import { compute } from '../../src/engine/compute';
 import type { Task } from '../../src/engine/types';
-import { makeTask, run } from './helpers';
+import { makeProject, makeTask, run } from './helpers';
 
 // 1: Mon 2 – Fri 6 Nov, 40% done since 2 Nov.  2: FS after 1, 7–11 Nov.  3: milestone after 2.
 // Status date Wed 4 Nov → R = Thu 5 Nov. Forecast: 1 ends Sat 7 Nov; 2 runs Sun 8 – Thu 12 Nov.
@@ -95,5 +97,17 @@ describe('S-curve', () => {
     expect(sd.forecast).toBe(sd.actual);
     expect(at(r.sCurve, '2026-11-08').actual).toBeNull();
     expect(r.sCurve.map((p) => p.date)).not.toContain('2026-11-09');
+  });
+});
+
+describe('a first or last day that is a day off', () => {
+  it('is a point too, so the curve ends where the KPI does', () => {
+    // Mon–Sat: caught up on Sunday 8 Nov, started on Sunday 1 Nov.
+    const project = makeProject({ statusDate: '2026-11-10', mode: 'Track' });
+    const cal = createCalendar([], [1, 2, 3, 4, 5, 6]);
+    const day = { plannedStart: '2026-11-02', plannedDuration: 6, plannedFinish: '2026-11-07' };
+    const r = compute(project, [makeTask(1, { ...day, actualStart: '2026-11-01', actualFinish: '2026-11-07', progress: 100 }), makeTask(2, { ...day, actualStart: '2026-11-02', actualFinish: '2026-11-08', progress: 100 })], cal);
+    expect(r.sCurve[0]!.date).toBe('2026-11-01');
+    expect(r.sCurve.at(-1)).toEqual({ date: '2026-11-08', planned: 100, actual: 100, forecast: null });
   });
 });

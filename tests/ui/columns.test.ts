@@ -23,6 +23,13 @@ describe('grid columns — SPEC §6, §7.3, §7.7', () => {
     expect(autoGridWidth(columnsWidth(track), 1440)).toBe(864);
   });
 
+  it('the ID column shows the longest ID whole: a work-order number of 9 or 12 digits too', () => {
+    const width = (maxId: number) => visibleColumns([], false, 200, maxId)[0]!.width;
+    expect([width(1), width(200)]).toEqual([40, 40]);
+    // 12 px tabular digits are 7.2 px wide; the grip takes 14 px before them on hover, the padding 10 px after (Grid.css).
+    for (const id of [1000, 100_123_456, 800_100_123_457]) expect(width(id)).toBeGreaterThanOrEqual(String(id).length * 7.2 + 24);
+  });
+
   it('a fitted grid stays within the splitter limits', () => {
     expect(autoGridWidth(84, 1280)).toBe(GRID_WIDTH.min);
     expect(autoGridWidth(2000, 2560)).toBe(GRID_WIDTH.max);

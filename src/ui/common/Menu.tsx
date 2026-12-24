@@ -1,6 +1,7 @@
 import { Check } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { moveIndex, popupTakesEscape } from './focus';
+import { useStore } from '../../store/store';
+import { ignoreHeldEnter, leavesPopup, moveIndex, popupTakesEscape } from './focus';
 
 export interface MenuItem {
   label: string;
@@ -20,7 +21,8 @@ const itemsOf = (list: HTMLElement | null) => [...(list?.querySelectorAll<HTMLEl
 
 /**
  * Icon button with a popover list. Opening focuses the current choice (else the first item); ↑/↓/Home/End move,
- * Enter picks; it closes on a choice, Esc, Tab or an outside click. A choice or Esc puts focus back on the button, so
+ * Enter picks (not the press that opened it, held down); it closes on a choice, Esc, an outside click, or when the keyboard
+ * leaves it (Tab, a shortcut). A choice or Esc puts focus back on the button, so
  * a dialog the item opens returns there too. `active` marks a non-default setting (accent button); `quiet` makes the
  * button a ghost (More in the header, density in the toolbar); the default is outlined (the Gantt corner).
  */
@@ -38,6 +40,9 @@ export function Menu({
   quiet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  // Another view or plan comes up (Ctrl+P, a file dropped): left open it would wait there, unseen, and take the first Esc.
+  const under = useStore((s) => `${s.view} ${s.session}`);
+  useEffect(() => setOpen(false), [under]);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -64,6 +69,7 @@ export function Menu({
   }, [open]);
   const onListKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Tab') return setOpen(false); // focus moves on as usual
+    ignoreHeldEnter(e);
     const entries = itemsOf(e.currentTarget);
     const next = moveIndex(e.key, entries.indexOf(document.activeElement as HTMLElement), entries.length);
     if (next === null || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -71,7 +77,7 @@ export function Menu({
     entries[next]?.focus();
   };
   return (
-    <div className="menu" ref={ref}>
+    <div className="menu" ref={ref} onBlur={(e) => leavesPopup(e) && setOpen(false)}>
       <button
         ref={button}
         type="button"
@@ -82,6 +88,7 @@ export function Menu({
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         onKeyDown={(e) => {
+          ignoreHeldEnter(e); // a choice gives it the focus back
           if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.altKey && !open) {
             e.preventDefault();
             setOpen(true);

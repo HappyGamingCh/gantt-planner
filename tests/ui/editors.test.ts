@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_DAYS } from '../../src/config';
 import { addNames } from '../../src/ui/common/assignees';
 import { parseDuration, parseProgress } from '../../src/ui/common/numbers';
-import { dateEditProblem, floatingPosition, floatingState } from '../../src/ui/grid/editing';
+import { dateEditProblem, floatingPosition, floatingState, opensUp } from '../../src/ui/grid/editing';
 
 describe('cell popover position — SPEC §7.7', () => {
   const cell = (top: number) => ({ top, bottom: top + 36, left: 300 });
@@ -23,6 +23,22 @@ describe('cell popover position — SPEC §7.7', () => {
   it('stays inside the window sideways, by its measured width', () => {
     expect(floatingPosition({ top: 100, bottom: 136, left: -50 }, 280, 85, 1280, 720).left).toBe(8);
     expect(floatingPosition({ top: 100, bottom: 136, left: 1200 }, 280, 85, 1280, 720).left).toBe(1280 - 280 - 8);
+  });
+});
+
+describe('a remark of several lines — SPEC §7.7', () => {
+  const pane = { top: 100, bottom: 700 }; // rows start under the timeline header
+  const cell = (top: number) => ({ top, bottom: top + 36, left: 300 });
+
+  it('opens over the rows below, or over those above where the pane has no room below', () => {
+    expect(opensUp(cell(300), 126, pane)).toBe(false);
+    expect(opensUp(cell(574), 126, pane)).toBe(false); // it just fits
+    expect(opensUp(cell(610), 126, pane)).toBe(true);
+    expect(opensUp(cell(664), 126, pane)).toBe(true); // the last row
+  });
+
+  it('opens downwards when it fits neither way: never over the header', () => {
+    expect(opensUp(cell(160), 126, { top: 100, bottom: 240 })).toBe(false);
   });
 });
 
@@ -76,6 +92,12 @@ describe('duration editor — SPEC §7.7 "inline input with validation"', () => 
     expect(parseDuration(' 12 ')).toEqual({ value: 12, note: undefined });
   });
 
+  it('a comma before three digits is no decimal sign: 1,000 isn’t read as 1', () => {
+    expect(parseDuration('1,000').error).toBe('Enter working days, e.g. 5 or 0.5');
+    expect(parseDuration('1,000', 8).error).toBe('Enter working hours, e.g. 4');
+    expect(parseDuration('2,25').value).toBe(2.5);
+  });
+
   it('blank is no change', () => {
     expect(parseDuration('')).toEqual({});
     expect(parseDuration('  ')).toEqual({});
@@ -93,8 +115,9 @@ describe('duration editor — SPEC §7.7 "inline input with validation"', () => 
 });
 
 describe('progress editor — SPEC §7.7, §8', () => {
-  it('reads a typed percent; a decimal is rounded', () => {
+  it('reads a typed percent, with or without its sign; a decimal is rounded', () => {
     expect(parseProgress('50')).toEqual({ value: 50 });
+    expect(parseProgress(' 50 % ')).toEqual({ value: 50 });
     expect(parseProgress('33')).toEqual({ value: 33 });
     expect(parseProgress('33.5')).toEqual({ value: 34 });
     expect(parseProgress('0')).toEqual({ value: 0 });
@@ -103,7 +126,7 @@ describe('progress editor — SPEC §7.7, §8', () => {
 
   it('blank is no change; outside 0–100 or not a number is an error', () => {
     expect(parseProgress('')).toEqual({});
-    for (const text of ['101', '-5', 'abc', '5%']) expect(parseProgress(text).error).toBe('Enter a percent from 0 to 100');
+    for (const text of ['101', '-5', 'abc', '%', '1,000']) expect(parseProgress(text).error).toBe('Enter a percent from 0 to 100');
   });
 });
 

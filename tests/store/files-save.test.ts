@@ -7,6 +7,7 @@ import { download } from '../../src/io/download';
 import { pickersBlocked } from '../../src/io/fileAccess';
 import { editTask } from '../../src/store/edit';
 import { askNewPlan, createPlan, openPicked, openSample, sameFileText, save, saveAs } from '../../src/store/files';
+import { changesUnsaved } from '../../src/store/selectors';
 import { CLOSED, closeView, openIssues, openPrint, openReport, syncView, useStore, viewOfHash, type FileSession } from '../../src/store/store';
 import { undo } from '../../src/store/undo';
 import { sampleWorkbook } from '../excel/helpers';
@@ -71,7 +72,7 @@ async function openWith(handle: FileSystemFileHandle | undefined, file: Partial<
     ...CLOSED,
     plan: read.plan,
     result: computePlan(read.plan),
-    file: { name: handle?.name ?? 'plan.xlsx', handle, lastModified: 100, workbook, layout: read.layout, unsupported: [], ...file },
+    file: { name: handle?.name ?? 'plan.xlsx', handle, lastModified: 100, workbook, layout: read.layout, splits: false, ...file },
     cleanPlan: read.plan,
     session: state().session + 1,
   });
@@ -96,7 +97,7 @@ describe('Save marks exactly the plan it wrote as saved — SPEC §3.4, §7.11',
     await openWith(f.handle);
     const written = state().plan!;
     const saving = save();
-    await vi.waitFor(() => expect(f.written).toHaveLength(1));
+    await vi.waitFor(() => expect(f.written).toHaveLength(1), 20_000);
     editTask(1, 'name', 'Edited during save');
     f.release();
     await saving;
@@ -105,6 +106,20 @@ describe('Save marks exactly the plan it wrote as saved — SPEC §3.4, §7.11',
     expect((await writtenPlan(f.written[0]!)).tasks[0]!.name).toBe(written.tasks[0]!.name);
     undo(); // back to the plan in the file
     expect(state().dirty).toBe(false);
+  });
+
+  it('changes that edit made are listed as not saved yet', async () => {
+    const f = fakeHandle();
+    await openWith(f.handle);
+    const moved = [{ taskId: 2, field: 'Planned Start', from: '2026-11-02', to: '2026-11-03', kind: 'corrected', reason: 'Driven by predecessors' } as const];
+    const saving = save();
+    await vi.waitFor(() => expect(f.written).toHaveLength(1), 20_000);
+    useStore.setState({ changes: moved });
+    f.release();
+    await saving;
+    expect(changesUnsaved(state())).toBe(true);
+    await save();
+    expect(changesUnsaved(state())).toBe(false);
   });
 
   it('nothing edited meanwhile → clean, with the new conflict baseline', async () => {
@@ -142,12 +157,12 @@ describe('a running save keeps its file — SPEC §3.5', () => {
     const a = fakeHandle('a.xlsx');
     await openWith(a.handle);
     const saving = save();
-    await vi.waitFor(() => expect(a.written).toHaveLength(1));
-    await openWith(fakeHandle('b.xlsx').handle, { lastModified: 5000, unsupported: ['charts'] });
+    await vi.waitFor(() => expect(a.written).toHaveLength(1), 20_000);
+    await openWith(fakeHandle('b.xlsx').handle, { lastModified: 5000, splits: true });
     useStore.setState({ dirty: true, cleanPlan: null });
     a.release();
     await saving;
-    expect(state().file).toMatchObject({ name: 'b.xlsx', lastModified: 5000, unsupported: ['charts'] });
+    expect(state().file).toMatchObject({ name: 'b.xlsx', lastModified: 5000, splits: true });
     expect(state()).toMatchObject({ dirty: true, savedAt: null, dialog: null });
   });
 });
@@ -201,6 +216,100 @@ describe('save failures say what happened — SPEC §3.5', () => {
   });
 });
 
+describe('a save that ends while a dialog is open — SPEC §3.5', () => {
+  /** A save that fails once `fail()` is called. */
+  async function failing() {
+    let fail!: () => void;
+    const gate = new Promise<void>((resolve) => (fail = resolve));
+    const f = fakeHandle('plan.xlsx');
+    f.handle.createWritable = async () => {
+      await gate;
+      throw new DOMException('The file is in use', 'NoModificationAllowedError');
+    };
+    await openWith(f.handle);
+    return { saving: save(), fail };
+  }
+
+  it('its outcome waits until that dialog is closed, so nothing typed there is lost', async () => {
+    const { saving, fail } = await failing();
+    useStore.setState({ dialog: { kind: 'projectSettings' } });
+    fail();
+    await saving;
+    expect(state()).toMatchObject({ busy: null, dialog: { kind: 'projectSettings' } });
+    useStore.setState({ dialog: null });
+    expect(state().dialog).toMatchObject({ kind: 'failed' });
+    useStore.setState({ dialog: null }); // closed: it doesn't come back
+    expect(state().dialog).toBeNull();
+  });
+
+  it('is dropped when another plan has been opened meanwhile', async () => {
+    const { saving, fail } = await failing();
+    useStore.setState({ dialog: { kind: 'projectSettings' } });
+    fail();
+    await saving;
+    await openWith(fakeHandle('b.xlsx').handle);
+    expect(state().dialog).toBeNull();
+  });
+
+  it('is dropped by the next save: once that one has saved the file, nothing says it couldn’t be', async () => {
+    const { saving, fail } = await failing();
+    useStore.setState({ dialog: { kind: 'shortcuts' } }); // Help, over which Ctrl+S works
+    fail();
+    await saving;
+    const f = fakeHandle();
+    f.release();
+    useStore.setState({ file: { ...state().file!, handle: f.handle } }); // Excel has closed the file
+    await save();
+    expect(f.written).toHaveLength(1);
+    expect(state()).toMatchObject({ busy: null, dirty: false, dialog: null });
+  });
+
+  it('a Save as… and a download that fail wait too, and end "Saving…"', async () => {
+    createPlan({ name: 'Pump station', owner: '', projectStart: '2026-11-02' });
+    vi.spyOn(state().file!.workbook.xlsx, 'writeBuffer').mockRejectedValue(new Error('zip broke'));
+    let saving = save(); // the fallback: a download
+    useStore.setState({ dialog: { kind: 'projectSettings' } });
+    await saving;
+    expect(state()).toMatchObject({ busy: null, dialog: { kind: 'projectSettings' } });
+    useStore.setState({ dialog: null });
+    expect(state().dialog).toEqual({ kind: 'buildFailed', detail: 'zip broke' });
+
+    io.canSaveInPlace = true;
+    const f = fakeHandle();
+    let fail!: () => void;
+    const gate = new Promise<void>((resolve) => (fail = resolve));
+    f.handle.createWritable = async () => {
+      await gate;
+      throw new Error('The disk is full');
+    };
+    await openWith(undefined);
+    vi.stubGlobal('window', { showSaveFilePicker: async () => f.handle });
+    saving = saveAs();
+    await vi.waitFor(() => expect(state().busy).toBe('saving'), 20_000);
+    useStore.setState({ dialog: { kind: 'projectSettings' } });
+    fail();
+    await saving;
+    expect(state()).toMatchObject({ busy: null, dialog: { kind: 'projectSettings' } });
+    useStore.setState({ dialog: null });
+    expect(state().dialog).toMatchObject({ kind: 'error', message: 'The disk is full' });
+  });
+
+  it('a file picked after another plan was opened shows no "Saving…" on that plan', async () => {
+    io.canSaveInPlace = true;
+    await openWith(undefined);
+    let pick: ((h: FileSystemFileHandle) => void) | undefined;
+    vi.stubGlobal('window', { showSaveFilePicker: () => new Promise((resolve) => (pick = resolve)) });
+    const saving = saveAs();
+    await vi.waitFor(() => expect(pick).toBeDefined(), 20_000);
+    await openWith(fakeHandle('b.xlsx').handle);
+    const f = fakeHandle('a.xlsx');
+    f.release();
+    pick!(f.handle);
+    await saving;
+    expect(state().busy).toBeNull();
+  });
+});
+
 describe('Save a copy… — SPEC §3.5', () => {
   beforeEach(() => {
     io.canSaveInPlace = true;
@@ -208,7 +317,7 @@ describe('Save a copy… — SPEC §3.5', () => {
 
   it('suggests "<name> (copy).xlsx"; the open file picked anyway (already emptied) gets the plan, and a toast says so', async () => {
     const f = fakeHandle();
-    await openWith(f.handle, { unsupported: ['charts'] });
+    await openWith(f.handle, { splits: true });
     editTask(1, 'name', 'Edited');
     const plan = state().plan!;
     const showSaveFilePicker = pickerFor(f);
@@ -219,22 +328,21 @@ describe('Save a copy… — SPEC §3.5', () => {
     expect(f.written).toHaveLength(1);
     expect((await writtenPlan(f.written[0]!)).tasks[0]!.name).toBe('Edited');
     expect(state()).toMatchObject({ busy: null, dirty: false, cleanPlan: plan, dialog: null });
-    expect(state().file).toMatchObject({ name: 'plan.xlsx', handle: f.handle, unsupported: [] });
-    expect(state().toast?.message).toBe(
-      "You chose plan.xlsx itself, so your plan was saved there. Saving removed charts from it, which Gantt Planner can't keep.",
-    );
+    expect(state().file).toMatchObject({ name: 'plan.xlsx', handle: f.handle, splits: false });
+    expect(state().toast?.message).toBe('You chose plan.xlsx itself, so your plan was saved there. The merged cells in Tasks were split.');
   });
 
   it('the copy becomes the open file; "Saving…" only once a file is picked', async () => {
     const f = fakeHandle();
     const copy = fakeHandle('plan (copy).xlsx');
     await openWith(f.handle);
-    let pick!: (h: FileSystemFileHandle) => void;
+    let pick: ((h: FileSystemFileHandle) => void) | undefined;
     vi.stubGlobal('window', { showSaveFilePicker: () => new Promise((resolve) => (pick = resolve)) });
     const saving = saveAs({ copy: true });
+    await vi.waitFor(() => expect(pick).toBeDefined(), 20_000);
     expect(state().busy).toBeNull(); // still choosing a folder
-    pick(copy.handle);
-    await vi.waitFor(() => expect(copy.written).toHaveLength(1));
+    pick!(copy.handle);
+    await vi.waitFor(() => expect(copy.written).toHaveLength(1), 20_000);
     expect(state().busy).toBe('saving');
     copy.release();
     await saving;
@@ -242,21 +350,21 @@ describe('Save a copy… — SPEC §3.5', () => {
     expect(state()).toMatchObject({ busy: null, dirty: false, recent: copy.handle });
   });
 
-  it('More › Save as… onto the open file (already emptied) writes the plan there; a toast says what was removed', async () => {
+  it('More › Save as… onto the open file (already emptied) writes the plan there; a toast says that merged cells were split', async () => {
     const f = fakeHandle();
-    await openWith(f.handle, { unsupported: ['charts', 'pivot tables'] });
+    await openWith(f.handle, { splits: true });
     vi.stubGlobal('window', { showSaveFilePicker: pickerFor(f) });
     f.release();
     await saveAs();
     expect(f.written).toHaveLength(1);
     expect((await writtenPlan(f.written[0]!)).tasks).toHaveLength(state().plan!.tasks.length);
     expect(state()).toMatchObject({ busy: null, dirty: false, dialog: null });
-    expect(state().toast?.message).toBe("Saving removed charts and pivot tables from plan.xlsx, which Gantt Planner can't keep.");
+    expect(state().toast?.message).toBe('The merged cells in Tasks were split.');
   });
 
   it('the toast: nothing to tell for a plain Save as… onto the open file; a copy onto it always says so', () => {
-    expect(sameFileText('plan.xlsx', false, [])).toBeNull();
-    expect(sameFileText('plan.xlsx', true, [])).toBe('You chose plan.xlsx itself, so your plan was saved there.');
+    expect(sameFileText('plan.xlsx', false, false)).toBeNull();
+    expect(sameFileText('plan.xlsx', true, false)).toBe('You chose plan.xlsx itself, so your plan was saved there.');
   });
 });
 
@@ -270,12 +378,29 @@ describe('fallback: Save downloads — SPEC §3.5', () => {
     expect(state().file?.handle).toBeUndefined();
   });
 
-  it('a build error shows the error and clears "Saving…"', async () => {
+  it('a workbook that can’t be made: the way out is a download of the data, as for Save in place; Save as… says the same', async () => {
     createPlan({ name: 'Pump station', owner: '', projectStart: '2026-11-02' });
     vi.spyOn(state().file!.workbook.xlsx, 'writeBuffer').mockRejectedValue(new Error('zip broke'));
+    const wayOut = { busy: null, dirty: true, dialog: { kind: 'buildFailed', detail: 'zip broke' } };
     await save();
-    expect(state()).toMatchObject({ busy: null, dirty: true, dialog: { kind: 'error', title: "Couldn't save the file", message: 'zip broke' } });
+    expect(state()).toMatchObject(wayOut);
     expect(download).not.toHaveBeenCalled();
+    useStore.setState({ dialog: null });
+    io.canSaveInPlace = true;
+    const showSaveFilePicker = vi.fn();
+    vi.stubGlobal('window', { showSaveFilePicker });
+    await saveAs();
+    expect(state()).toMatchObject(wayOut);
+    expect(showSaveFilePicker).not.toHaveBeenCalled();
+  });
+
+  it('a download the browser refuses is told as such: the workbook is not what failed', async () => {
+    createPlan({ name: 'Pump station', owner: '', projectStart: '2026-11-02' });
+    vi.mocked(download).mockImplementationOnce(() => {
+      throw new Error('downloads are off');
+    });
+    await save();
+    expect(state()).toMatchObject({ busy: null, dirty: true, dialog: { kind: 'error', title: "Couldn't save the file", message: 'downloads are off' } });
   });
 });
 

@@ -12,8 +12,11 @@ export interface NumberInput {
 
 const NUMBER_RE = /^[+-]?(\d+\.?\d*|\.\d+)$/;
 
+/** A comma is a decimal sign before one or two digits, as in a pasted value (§7.15): "1,000" isn't read as 1. */
+export const withDecimalPoint = (text: string): string => text.trim().replace(/,(?=\d{1,2}$)/, '.');
+
 function parseNumber(text: string): number | null {
-  const t = text.trim().replace(',', '.');
+  const t = withDecimalPoint(text);
   return NUMBER_RE.test(t) ? Number(t) : null;
 }
 
@@ -38,10 +41,10 @@ export function parseDuration(text: string, hoursPerDay?: number): NumberInput {
   return { value: days, note: days !== n ? `Rounded to ${days} day${days === 1 ? '' : 's'} — steps of half a day` : undefined };
 }
 
-/** Progress (§4.3): a whole percent 0–100; a decimal is rounded. */
+/** Progress (§4.3): a whole percent 0–100, with or without its sign; a decimal is rounded. */
 export function parseProgress(text: string): NumberInput {
   if (text.trim() === '') return {};
-  const n = parseNumber(text);
+  const n = parseNumber(text.replace(/%\s*$/, ''));
   if (n === null || n < 0 || n > 100) return { error: 'Enter a percent from 0 to 100' };
   return { value: Math.round(n) };
 }

@@ -8,7 +8,7 @@ import { CLOSED, useStore, type State } from '../../src/store/store';
 import { undo } from '../../src/store/undo';
 import { ProblemsBadge } from '../../src/ui/issues/IssuesBadge';
 import { IssuesSheet } from '../../src/ui/issues/IssuesPanel';
-import { afterFixTarget, applyQuickFix, fixDone, keysOf, onTabKey } from '../../src/ui/issues/logic';
+import { afterFixTarget, applyQuickFix, fixDone, keysOf, onTabKey, shownChange } from '../../src/ui/issues/logic';
 import { fixture, read } from '../excel/helpers';
 
 // Issues panel and badge (SPEC §7.4, §7.11, §10) on tests/fixtures/messy.xlsx: markup, quick fixes, focus, tab keys.
@@ -73,6 +73,31 @@ describe('Issues panel — SPEC §7.4, §7.11', () => {
   });
 });
 
+describe('the values of a Changes row — SPEC §7.11', () => {
+  const row = (from: unknown, to: unknown) => shownChange({ from, to }).join(' → ');
+
+  it('dates read as in the app, with the half day or an hours plan’s time; blanks say so', () => {
+    expect(row(undefined, '2026-11-03')).toBe('blank → 3 Nov');
+    expect(row('2026-11-02 afternoon', '2026-11-03 midday')).toBe('2 Nov afternoon → 3 Nov midday');
+    expect(row('2026-11-02 09:00', '2026-11-02 15:00')).toBe('2 Nov 09:00 → 2 Nov 15:00');
+    expect(row('', 'Late')).toBe('blank → Late');
+    expect(row(0, 2.5)).toBe('0 → 2.5');
+    expect(row('2026-13-40', '2026-11-02 pump')).toBe('2026-13-40 → 2026-11-02 pump'); // text that only looks like a date
+  });
+
+  it('two dates of different years show them: a Buddhist-era year converted isn’t "2 Nov → 2 Nov"', () => {
+    expect(row('2569-11-02', '2026-11-02')).toBe('2 Nov 2569 → 2 Nov 2026');
+    expect(row('2027-11-08 09:00', '2026-11-09 08:00')).toBe('8 Nov 2027 09:00 → 9 Nov 2026 08:00');
+    expect(row('2026-12-30', undefined)).toBe('30 Dec → blank');
+  });
+
+  it('are what the row shows', () => {
+    const change: Change = { taskId: 27, field: 'Planned Start', from: '2569-11-02', to: '2026-11-02', kind: 'corrected', reason: 'Buddhist-era year converted' };
+    const html = renderToStaticMarkup(createElement(IssuesSheet, { tab: 'changes', found, changes: [change], tasks }));
+    expect(html).toContain('2 Nov 2569 → 2 Nov 2026 <span class="change-reason">· Buddhist-era year converted</span>');
+  });
+});
+
 describe('Problems tab — quick fixes and focus (§5.11, §10)', () => {
   const missing = () => problems(useStore.getState()).list.find((i) => i.code === 'E_MISSING_PRED' && i.taskId === 27)!;
 
@@ -121,8 +146,8 @@ describe('Problems tab — quick fixes and focus (§5.11, §10)', () => {
     const focused: string[] = [];
     vi.stubGlobal('document', { getElementById: (id: string) => ({ focus: () => focused.push(id) }) });
     try {
-      const key = (k: string, tab: State['issuesTab']) => {
-        const e = { key: k, preventDefault: vi.fn() };
+      const key = (k: string, tab: State['issuesTab'], held: { altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean } = {}) => {
+        const e = { key: k, altKey: false, ctrlKey: false, metaKey: false, ...held, preventDefault: vi.fn() };
         onTabKey(e, tab);
         return e.preventDefault.mock.calls.length > 0;
       };
@@ -139,7 +164,9 @@ describe('Problems tab — quick fixes and focus (§5.11, §10)', () => {
       expect(focused).toEqual(['issues-tab-changes', 'issues-tab-problems', 'issues-tab-changes', 'issues-tab-problems', 'issues-tab-changes']);
       expect(key('ArrowDown', 'changes')).toBe(false);
       expect(key('Enter', 'changes')).toBe(false);
-      expect(focused).toHaveLength(5);
+      // Alt+Shift+→ is Indent wherever the focus is (§7.12), Alt+← the browser's
+      expect([key('ArrowRight', 'changes', { altKey: true }), key('Home', 'changes', { ctrlKey: true }), key('ArrowLeft', 'changes', { metaKey: true })]).toEqual([false, false, false]);
+      expect([useStore.getState().issuesTab, focused.length]).toEqual(['changes', 5]);
     } finally {
       vi.unstubAllGlobals();
     }

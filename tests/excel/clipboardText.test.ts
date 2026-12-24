@@ -33,6 +33,11 @@ describe('clipboard text (SPEC §7.15)', () => {
     expect(parseTable('"never closed\nnext')).toEqual([['"never closed'], ['next']]);
   });
 
+  it('a cell with nothing but a line break doesn’t split its row; two ditto marks with plain line feeds stay two rows', () => {
+    expect(parseTable('1\tLeak test\t"\n"\t02-Nov-26\r\n2\tDry out\t\t03-Nov-26\r\n')).toEqual([['1', 'Leak test', '\n', '02-Nov-26'], ['2', 'Dry out', '', '03-Nov-26']]);
+    expect(parseTable('Team A\n"\n"\nTeam B\n')).toEqual([['Team A'], ['"'], ['"'], ['Team B']]);
+  });
+
   it('gives back what it wrote', () => {
     const words = ['', 'Leak test', '6" valve', '"Hot work" permit', 'two\nlines', '"two"\nlines"', '2026-11-02', '-', 'ติดตั้งนั่งร้าน', ' spaced '];
     for (let seed = 0; seed < 500; seed++) {

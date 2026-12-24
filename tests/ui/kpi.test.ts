@@ -2,16 +2,18 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computePlan } from '../../src/engine/compute';
+import { pctInt } from '../../src/engine/scurve';
 import type { Plan } from '../../src/engine/types';
-import { SAMPLE_STATUS_DATE, sampleData } from '../../src/sample/sampleData';
+import { sampleData } from '../../src/sample/sampleData';
 import { matches, rowsOf } from '../../src/store/selectors';
 import { CLOSED, NO_FILTERS, setFilters, toggleKpis, useStore } from '../../src/store/store';
-import { formatPct, pctInt } from '../../src/ui/common/format';
+import { formatPct } from '../../src/ui/common/format';
 import { trackHints } from '../../src/ui/kpi/hints';
 import { isLateFilter, TrackCards, toggleLateFilter } from '../../src/ui/kpi/KpiStrip';
 import { EmptyPlan } from '../../src/ui/main/EmptyPlan';
 import { keyMessages } from '../../src/ui/report/reportData';
 import { ActiveFilters, statusChipDetail, Toolbar } from '../../src/ui/toolbar/Toolbar';
+import { makeProject, makeTask } from '../engine/helpers';
 
 // The sample (SPEC §13): status date Wed 30 Sep 2026.
 const result = computePlan(sampleData);
@@ -61,7 +63,7 @@ describe('KPI cards — SPEC §7.5', () => {
     expect(out).not.toContain('On track');
     expect(out).not.toContain('on time');
     expect(out).not.toContain('kpi-bar');
-    expect(keyMessages(emptyResult, [], SAMPLE_STATUS_DATE, 14)).toEqual(['No tasks yet.']);
+    expect(keyMessages(emptyResult, [], sampleData, 14)).toEqual(['No tasks yet.']);
   });
 
   it('Tasks has a milestones caption and Time a working-days-left caption; neither without tasks (§7.5)', () => {
@@ -149,6 +151,9 @@ describe('toolbar and empty plan', () => {
       expect(out).toMatch(new RegExp(`aria-label="${name}"[^>]*>(<svg.*?</svg>) <span class="toolbar-label">${name}</span>`));
     }
     expect(renderToStaticMarkup(createElement(Toolbar, { plan: sampleData }))).toContain('class="toolbar toolbar-track"');
+    // An hours plan has one zoom more, so its labels go in a wider window already (Toolbar.css).
+    const hours: Plan = { ...planMode, project: { ...planMode.project, time: { unit: 'Hours', hoursPerDay: 8, workStart: 480 } } };
+    expect(renderToStaticMarkup(createElement(Toolbar, { plan: hours }))).toContain('class="toolbar toolbar-plan toolbar-hours"');
   });
 
   it('the Late chip states its split, so "3 late" and the 4 rows it shows agree (§7.6)', () => {
@@ -165,6 +170,24 @@ describe('toolbar and empty plan', () => {
     expect(out).toContain('<span class="filter-chip">Late<span class="filter-chip-detail">· 3 tasks, 1 milestone</span>');
     expect(out).toContain('aria-label="Remove filter Late"');
     expect(renderToStaticMarkup(createElement(ActiveFilters, { plan: sampleData, result, filters: NO_FILTERS }))).toBe('');
+  });
+
+  it('the split counts the tasks a search shows by their major task’s name (§7.7), a collapsed one’s too', () => {
+    const plan: Plan = {
+      project: makeProject({ mode: 'Track' }), // status date Fri 13 Nov
+      tasks: [
+        makeTask(1, { name: 'Pump works', level: 1 }),
+        makeTask(2, { name: 'Leak test', level: 2, plannedStart: '2026-11-02', plannedDuration: 2 }),
+        makeTask(3, { name: 'Handover', level: 2, plannedStart: '2026-11-04', plannedDuration: 0 }),
+        makeTask(4, { name: 'Paint rack', level: 1, plannedStart: '2026-11-02', plannedDuration: 2 }),
+      ],
+      resources: [],
+      holidays: [],
+    };
+    const rows = rowsOf(plan, computePlan(plan));
+    const late = { ...NO_FILTERS, statuses: ['Late' as const] };
+    expect(statusChipDetail('Late', rows, late)).toBe('2 tasks, 1 milestone');
+    expect(statusChipDetail('Late', rows, { ...late, text: 'pump works' })).toBe('1 task, 1 milestone');
   });
 
   it('with no tasks the grid offers Add task in Plan mode and the switch to Plan mode in Track mode', () => {

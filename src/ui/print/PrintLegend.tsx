@@ -15,6 +15,8 @@ export interface LegendProps {
   milestone: boolean;
   links: boolean;
   nonwork: boolean;
+  /** An hours plan: its variance is in hours (§5.14). */
+  hours?: boolean;
 }
 
 const STATUSES: Status[] = ['Completed', 'In Progress', 'Late', 'Not Started'];
@@ -25,7 +27,7 @@ const Swatch = ({ color }: { color: string }) => (
   </svg>
 );
 
-export function PrintLegend({ mode, colorBy, critical, assignees, summary, milestone, links, nonwork }: LegendProps) {
+export function PrintLegend({ mode, colorBy, critical, assignees, summary, milestone, links, nonwork, hours = false }: LegendProps) {
   const track = mode === 'Track';
   return (
     <div className="print-legend">
@@ -132,7 +134,7 @@ export function PrintLegend({ mode, colorBy, critical, assignees, summary, miles
       )}
       {track && (
         <span>
-          <span className="text-late">+3d</span> = working days late
+          <span className="text-late">{hours ? '+3h' : '+3d'}</span> = working {hours ? 'hours' : 'days'} late
         </span>
       )}
     </div>

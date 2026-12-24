@@ -114,7 +114,7 @@ function ReportView({ plan, result, fileName }: { plan: Plan; result: ComputeRes
             )}
             {options.attention && (
               <Page band={band}>
-                <AttentionPage rows={tasks} scoped={scoped} statusDate={plan.project.statusDate} days={options.lookAheadDays} />
+                <AttentionPage plan={plan} rows={tasks} scoped={scoped} days={options.lookAheadDays} />
               </Page>
             )}
             {options.gantt && <GanttAppendix plan={plan} rows={rows} band={band} />}

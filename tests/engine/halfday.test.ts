@@ -232,6 +232,19 @@ describe('critical path, progress and S-curve in half days (§5.8–§5.10)', ()
   });
 });
 
+describe('a milestone after a half-day task (§5.6)', () => {
+  // Status Sunday 1 Nov; "Isolate" 0.5 d on Monday morning, then its milestone at midday.
+  const job = [
+    makeTask(1, { plannedStart: MON, plannedDuration: 0.5, plannedFinish: MON, plannedFinishMidday: true }),
+    makeTask(2, { plannedStart: MON, plannedDuration: 0, plannedFinish: MON, plannedFinishMidday: true, predecessorsText: '1' }),
+  ];
+  const variances = (statusDate: string) => run(job, { mode: 'Track', statusDate }).tasks.map((t) => t.variance);
+  it('stays at midday on the first day after the status date, as late as its predecessor', () => {
+    expect(variances('2026-11-01')).toEqual([0, 0]);
+    expect(variances(MON)).toEqual([1, 1]);
+  });
+});
+
 describe('a plan of whole days is unchanged (§17)', () => {
   it('sets no half-day flag', () => {
     const result = run([

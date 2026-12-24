@@ -91,6 +91,8 @@ export const GRID_WIDTH = { min: 320, max: 900, share: 0.6 } as const;
  * the other columns, and of the Gantt.
  */
 export const TASK_WIDTH = { min: 200, max: 800, othersRoom: 160, ganttRoom: 200 } as const;
+/** Room right of the grid while the drawer or the Issues panel is open (SPEC §7.3): their width (--drawer-w) and the splitter's 5 px. */
+export const SHEET_ROOM = 405;
 
 /**
  * Report chart palette (SPEC §9.2); hex is allowed here (CLAUDE.md). Each value mirrors a token, and every mark is

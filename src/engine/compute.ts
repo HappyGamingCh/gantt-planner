@@ -3,11 +3,12 @@ import { actualTimes, applyActualRules, statusSlotOf } from './actuals';
 import { createCalendar, DAYS_PLAN, type Calendar } from './calendar';
 import { computeTotalFloat } from './critical';
 import { computeForecast } from './forecast';
+import { statusMoment } from './hours';
 import { makeIssue } from './issues';
 import { buildGraph } from './links';
 import { normalizeLevels, outlineOf, rollUp } from './outline';
-import { summarizeByAssignee, summarizeProject } from './progress';
-import { placeFields, schedulePlanned, startMilestones } from './schedule';
+import { isAssignee, summarizeByAssignee, summarizeProject } from './progress';
+import { placeFields, schedulePlanned } from './schedule';
 import { buildSCurve, plannedPct } from './scurve';
 import { taskStatus, taskVariance } from './status';
 import type { Change, ComputeResult, Issue, Plan, Project, Resource, Task, TaskCalc, TaskResult } from './types';
@@ -19,20 +20,21 @@ export function planCalendar(plan: Pick<Plan, 'project' | 'holidays'>): Calendar
 
 /** compute() for a whole plan, with its calendar (planCalendar). */
 export function computePlan(plan: Plan): ComputeResult {
-  return compute(plan.project, plan.tasks, planCalendar(plan), plan.resources);
+  return compute(plan.project, plan.tasks, planCalendar(plan), plan.resourcesUnread ? undefined : plan.resources);
 }
 
+/** `resources`: undefined when the list isn't known; then no name is reported as new. */
 export function compute(
   project: Project,
   tasks: readonly Task[],
   calendar: Calendar,
-  resources: readonly Resource[] = [],
+  resources?: readonly Resource[],
 ): ComputeResult {
   const issues: Issue[] = [];
   const changes: Change[] = [];
-  const sd = project.statusDate;
+  const { date: sd, time: statusTime } = statusMoment(project);
   // The last slot done as of the status date: its end of day, or an hours plan's status time (§5.14).
-  const statusSlot = statusSlotOf(sd, project.statusTime, calendar);
+  const statusSlot = statusSlotOf(sd, statusTime, calendar);
   const hours = calendar.time.unit === 'Hours';
 
   // §5.12: major tasks have no links or values of their own; the schedule is the leaf tasks', then rolled up.
@@ -46,10 +48,9 @@ export function compute(
   const graph = buildGraph(leaves, issues, changes, outline.summaries, hours ? calendar.perDay : undefined);
   // §5.13: a cancelled task keeps its place among the links but counts nowhere.
   const cancelled = new Set(leaves.filter((t) => t.scope === 'Cancelled').map((t) => t.id));
-  const startMs = startMilestones(graph.order, graph.calcLinks);
-  const planned = schedulePlanned(graph.order, graph.calcLinks, startMs, project, calendar, issues, changes);
+  const planned = schedulePlanned(graph.order, graph.calcLinks, project, calendar, issues, changes);
   const actualIssues: Issue[] = []; // no warnings about a cancelled task's progress or actual dates
-  const actuals = applyActualRules(leaves, planned, sd, calendar, actualIssues, changes, statusSlot);
+  const actuals = applyActualRules(leaves, planned, sd, calendar, actualIssues, changes, statusTime, cancelled);
   issues.push(...actualIssues.filter((i) => i.taskId === undefined || !cancelled.has(i.taskId)));
   const forecast = computeForecast(graph.order, graph.calcLinks, planned, actuals, sd, calendar, cancelled, statusSlot);
   const floats = computeTotalFloat(graph.order, graph.calcLinks, planned, actuals, forecast, calendar, cancelled);
@@ -62,8 +63,25 @@ export function compute(
     const fc = forecast.get(task.id)!;
     const totalFloat = floats.get(task.id);
     const cancel = cancelled.has(task.id);
-    const variance = cancel ? 0 : taskVariance(plan.f, fc.f, act.calcFinish !== undefined, calendar);
+    // A start milestone's finish is the start of its slot: as an end, its day's (§5.4), or an hours plan's hour before it,
+    // since it is a moment there (§5.14).
+    const endAt = (f: number) => (hours ? calendar.backSlot(plan.startMs ? f - 1 : f) : plan.startMs ? calendar.endOfDay(f) : f);
+    const [pf, ff] = [endAt(plan.f), endAt(fc.f)];
+    const variance = cancel ? 0 : taskVariance(hours ? pf : plan.f, hours ? ff : fc.f, act.calcFinish !== undefined, calendar);
     const status = cancel ? 'Cancelled' : taskStatus(act.calcFinish !== undefined, variance, act.calcStart !== undefined || act.progress > 0);
+    const milestone = plan.duration === 0;
+    const plannedPlace = placeFields(calendar, plan.s, plan.f, plan.startMs, 'planned', milestone);
+    const forecastPlace = placeFields(calendar, fc.s, fc.f, plan.startMs, 'forecast', milestone);
+    // An hours plan's milestone, and work outside its working hours, is shown when it was (§5.14); the slots are for its
+    // variance and its links.
+    if (act.shownStart && !cancel) {
+      fc.start = act.shownStart.date;
+      forecastPlace.forecastStartTime = act.shownStart.time;
+    }
+    if (act.shownFinish && !cancel) {
+      fc.finish = act.shownFinish.date;
+      forecastPlace.forecastFinishTime = act.shownFinish.time;
+    }
     const row: TaskCalc = {
       id: task.id,
       assigned: task.assigned,
@@ -77,12 +95,12 @@ export function compute(
       forecastStart: fc.start,
       forecastFinish: fc.finish,
       status,
-      // A start milestone's finish is the start of its slot: as an end, its day's (§5.4).
+      ...(hours ? { ...plannedPlace, ...forecastPlace } : {}),
       ps: plan.s,
-      pf: plan.startMs ? calendar.endOfDay(plan.f) : plan.f,
+      pf,
       fs: fc.s,
-      ff: plan.startMs ? calendar.endOfDay(fc.f) : fc.f,
-      as: act.startSlot,
+      ff,
+      as: hours && milestone && act.finishSlot !== undefined ? act.finishSlot + 1 : act.startSlot,
       af: act.finishSlot,
     };
     calcs.push(row);
@@ -92,14 +110,14 @@ export function compute(
       plannedStart: plan.start,
       plannedDuration: plan.duration,
       plannedFinish: plan.finish,
-      ...placeFields(calendar, plan.s, plan.f, plan.startMs, 'planned', plan.duration === 0),
+      ...plannedPlace,
       progress: act.progress,
       actualStart: act.actualStart,
       ...(hours ? actualTimes(task, act.actualStart, plan.duration === 0, plan.startMs, calendar.time) : {}),
       actualDuration: act.actualDuration,
       forecastStart: fc.start,
       forecastFinish: fc.finish,
-      ...placeFields(calendar, fc.s, fc.f, plan.startMs, 'forecast', plan.duration === 0),
+      ...forecastPlace,
       variance,
       status,
       ...(task.scope ? { scope: task.scope } : {}),
@@ -124,26 +142,26 @@ export function compute(
     return rollUp(task, levelOf.get(task.id)!, leafRows, sd, calendar, statusSlot);
   });
 
-  reportNewResources(leaves, resources, issues, changes);
+  if (resources) reportNewResources(leaves, resources, issues, changes);
 
   return {
     tasks: results,
-    summary: summarizeProject(rows, project, calendar, scope, statusSlot),
-    byAssignee: summarizeByAssignee(rows, resources, sd, calendar, statusSlot),
+    summary: summarizeProject(rows, { ...project, statusDate: sd, statusTime }, calendar, scope, statusSlot),
+    byAssignee: summarizeByAssignee(rows, resources ?? [], sd, calendar, statusSlot),
     sCurve: buildSCurve(rows, sd, calendar, statusSlot),
     issues,
     changes,
   };
 }
 
-/** §5.3 step 9: assignees missing from Resources are reported; the store/writer appends them. */
+/** §5.3 step 9: the tasks' assignees missing from Resources are reported, as Save appends them (§4.4). */
 function reportNewResources(tasks: readonly Task[], resources: readonly Resource[], issues: Issue[], changes: Change[]) {
   const known = new Set(resources.map((r) => r.name.trim().toLowerCase()));
   for (const task of tasks) {
     for (const raw of task.assigned) {
       const name = raw.trim();
       const key = name.toLowerCase();
-      if (name === '' || known.has(key)) continue;
+      if (!isAssignee(key) || known.has(key)) continue;
       known.add(key);
       issues.push(makeIssue('W_NEW_RESOURCE', { name }));
       changes.push({ taskId: task.id, field: 'Resources', from: undefined, to: name, kind: 'filled', reason: 'New assignee' });

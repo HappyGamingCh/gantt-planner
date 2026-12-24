@@ -1,13 +1,12 @@
 // Issues panel (SPEC §7.11): Problems (click jumps to the task; quick fixes apply in one step) and Changes grouped by
 // field, as tabs (arrow keys move between them).
 import { X } from 'lucide-react';
-import { useMemo } from 'react';
-import { isISODate } from '../../engine/dates';
+import { useEffect, useMemo } from 'react';
 import type { Change, Task } from '../../engine/types';
 import type { Problems } from '../../store/selectors';
 import { closePanel, revealTask, setIssuesTab, useStore, type State } from '../../store/store';
-import { formatDayMonth } from '../common/format';
-import { onTabKey, TABS, tabId } from './logic';
+import { restoreFocus } from '../common/focus';
+import { onTabKey, shownChange, TABS, tabId } from './logic';
 import { ProblemList } from './ProblemList';
 import { useProblems } from './useProblems';
 import './IssuesPanel.css';
@@ -17,6 +16,11 @@ export function IssuesPanel() {
   const tasks = useStore((s) => s.plan?.tasks);
   const changes = useStore((s) => s.changes);
   const found = useProblems();
+  useEffect(() => {
+    // Opened from the keyboard (Enter on the badge) it takes the focus, as the drawer does (§10): Tab would come to it last.
+    if (document.activeElement?.matches(':focus-visible')) document.getElementById(tabId(tab))?.focus();
+    return () => restoreFocus(null); // closed with Esc or its ×: the grid gets the focus, as from the drawer
+  }, []);
   return tasks ? <IssuesSheet tab={tab} found={found} changes={changes} tasks={tasks} /> : null;
 }
 
@@ -54,15 +58,6 @@ export function IssuesSheet({ tab, found, changes, tasks }: { tab: State['issues
   );
 }
 
-/** A value in a change row: dates as "3 Nov" ("3 Nov afternoon", "3 Nov midday" for a half day), blanks as "blank". */
-function shown(value: unknown): string {
-  if (value === undefined || value === null || value === '') return 'blank';
-  if (typeof value === 'string' && isISODate(value.slice(0, 10)) && /^.{10}( afternoon| midday)?$/.test(value)) {
-    return formatDayMonth(value.slice(0, 10)) + value.slice(10);
-  }
-  return String(value);
-}
-
 /** `names`: the tasks in the plan now; "#id" shows a task only while one has that ID. */
 function Changes({ changes, names }: { changes: Change[]; names: ReadonlyMap<number, string> }) {
   if (changes.length === 0) return <p className="sheet-empty">Nothing was filled in or corrected.</p>;
@@ -86,7 +81,7 @@ function Changes({ changes, names }: { changes: Change[]; names: ReadonlyMap<num
                   ) : (
                     <span>#{c.taskId}</span>
                   ))}{' '}
-                {shown(c.from)} → {shown(c.to)} <span className="change-reason">· {c.reason}</span>
+                {shownChange(c).join(' → ')} <span className="change-reason">· {c.reason}</span>
               </li>
             ))}
           </ul>

@@ -11,7 +11,8 @@ export function useProblems(): Problems {
   const result = useStore((s) => s.result);
   const file = useStore((s) => s.file);
   const savedAt = useStore((s) => s.savedAt);
-  return useMemo(() => problems({ readIssues, plan, result, file, savedAt }), [readIssues, plan, result, file, savedAt]);
+  const cleanPlan = useStore((s) => s.cleanPlan);
+  return useMemo(() => problems({ readIssues, plan, result, file, savedAt, cleanPlan }), [readIssues, plan, result, file, savedAt, cleanPlan]);
 }
 
 /** "2 errors, 1 warning": the badge shows severity by colour, so its name and tooltip say it in words (§10). */

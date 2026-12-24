@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { TaskResult } from '../../engine/types';
 import type { Row } from '../../store/selectors';
+import { actualFinishOf } from '../common/cellText';
 import { formatDateLong, formatDays, formatVariance, placeText, plural, unitOf } from '../common/format';
 import { StatusChip } from '../grid/cells';
 import type { Point } from './arrows';
@@ -17,6 +18,16 @@ function range(r: TaskResult, which: 'planned' | 'forecast', point: boolean): st
   const from = placeText(r, which, 'start', formatDateLong);
   const [a, b] = which === 'planned' ? [r.plannedStart, r.plannedFinish] : [r.forecastStart, r.forecastFinish];
   return a === b && from === formatDateLong(a) && to === formatDateLong(b) ? from : `${from} → ${to}`;
+}
+
+/** A completed task's result with the actual times typed, where its forecast has the working hours they count as (§5.14). */
+function asDone(row: Row): TaskResult {
+  const { r } = row;
+  return {
+    ...r,
+    forecastStartTime: r.actualStart === r.forecastStart ? r.actualStartTime : r.forecastStartTime,
+    forecastFinishTime: actualFinishOf(row) === r.forecastFinish ? r.actualFinishTime : r.forecastFinishTime,
+  };
 }
 
 const MARGIN = 8; // from the window's edges
@@ -72,8 +83,12 @@ export function GanttTooltip({ row, at }: { row: Row; at: Point }) {
         <dd>
           {range(r, 'planned', milestone)} · {formatDays(r.plannedDuration, unitOf(r))}
         </dd>
-        <dt>{r.status === 'Completed' ? 'Actual' : 'Forecast'}</dt>
-        <dd>{range(r, 'forecast', milestone)}</dd>
+        {r.status !== 'Cancelled' && (
+          <>
+            <dt>{r.status === 'Completed' ? 'Actual' : 'Forecast'}</dt>
+            <dd>{range(r.status === 'Completed' ? asDone(row) : r, 'forecast', milestone)}</dd>
+          </>
+        )}
         <dt>Progress</dt>
         <dd>
           {r.progress}% <StatusChip status={r.status} />

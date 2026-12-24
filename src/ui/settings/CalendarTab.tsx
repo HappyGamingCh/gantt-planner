@@ -1,13 +1,34 @@
 import { X } from 'lucide-react';
-import { useState } from 'react';
+import type { RefObject } from 'react';
 import { dayOfWeek, PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
 import type { Holiday, Project } from '../../engine/types';
 import { WEEK_ORDER, WEEKDAY_NAMES } from '../../excel/workingDays';
 import { addHolidays } from '../../store/settings';
+import { focusAfterRemoval, ignoreHeldEnter } from '../common/focus';
 import { formatDateLong } from '../common/format';
 
 /** The weekday names in full, for the checkboxes' accessible names. */
 const FULL_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** What is typed in the fields over the list of holidays and not added yet; `message`: why it couldn't be. */
+export interface TypedHoliday {
+  from: string;
+  to: string;
+  description: string;
+  message?: string;
+}
+export const NOTHING_TYPED: TypedHoliday = { from: '', to: '', description: '' };
+
+/** Whether a date in `row` is typed only in part: the browser gives its value as blank (§7.1 Forgiving). */
+export const halfTyped = (row: HTMLElement | null): boolean =>
+  [...(row?.querySelectorAll<HTMLInputElement>('input[type="date"]') ?? [])].some((input) => input.validity.badInput);
+
+/**
+ * Add (§7.14), also done by Apply with what is still in the fields (`row`): the list with it, or why it can't be added
+ * (a half-typed date in the words of the grid's date cell).
+ */
+export const addTyped = (holidays: readonly Holiday[], { from, to, description }: TypedHoliday, row: HTMLElement | null): ReturnType<typeof addHolidays> =>
+  halfTyped(row) ? { list: [...holidays], message: 'Enter a complete date, or clear every part' } : addHolidays(holidays, from, to, description);
 
 /**
  * Settings › Calendar (SPEC §7.14): the working days of the week, and the Holidays list (read-only, with a note, when
@@ -19,6 +40,9 @@ export function CalendarTab({
   onWorkingDays,
   holidays,
   onHolidays,
+  typed,
+  onTyped,
+  addRow,
   holidaysLocked,
   unreadDays,
 }: {
@@ -27,6 +51,10 @@ export function CalendarTab({
   onWorkingDays: (days: number[]) => void;
   holidays: readonly Holiday[];
   onHolidays: (holidays: Holiday[]) => void;
+  typed: TypedHoliday;
+  onTyped: (typed: TypedHoliday) => void;
+  /** The row of fields `typed` is typed in. */
+  addRow: RefObject<HTMLDivElement>;
   /** The Holidays sheet has content but no Date header (§4.5). */
   holidaysLocked: boolean;
   /** The file's Working Days text when it couldn't be read (W_BAD_WORKING_DAYS). */
@@ -58,7 +86,7 @@ export function CalendarTab({
           </p>
         )}
       </fieldset>
-      <fieldset className="settings-section">
+      <fieldset className="settings-section" onKeyDown={ignoreHeldEnter}>
         <legend>Holidays{holidaysLocked ? '' : ` (${holidays.length})`}</legend>
         {holidaysLocked ? (
           <p className="settings-note">
@@ -67,7 +95,7 @@ export function CalendarTab({
           </p>
         ) : (
           <>
-            <AddHolidays holidays={holidays} onHolidays={onHolidays} />
+            <AddHolidays holidays={holidays} onHolidays={onHolidays} typed={typed} onTyped={onTyped} row={addRow} />
             <HolidayList holidays={holidays} onHolidays={onHolidays} workingDays={workingDays} />
           </>
         )}
@@ -78,23 +106,29 @@ export function CalendarTab({
 }
 
 /** From, an optional To, a Description and Add (§7.14). Enter in a field adds too. */
-function AddHolidays({ holidays, onHolidays }: { holidays: readonly Holiday[]; onHolidays: (holidays: Holiday[]) => void }) {
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [description, setDescription] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
+function AddHolidays({
+  holidays,
+  onHolidays,
+  typed,
+  onTyped,
+  row,
+}: {
+  holidays: readonly Holiday[];
+  onHolidays: (holidays: Holiday[]) => void;
+  typed: TypedHoliday;
+  onTyped: (typed: TypedHoliday) => void;
+  row: RefObject<HTMLDivElement>;
+}) {
+  const { from, to, description, message } = typed;
   const add = () => {
-    if (from === '') return setMessage('Choose a date');
-    const added = addHolidays(holidays, from, to, description);
-    setMessage(added.message ?? null);
-    if (added.message) return;
+    const added = addTyped(holidays, typed, row.current);
+    if (added.message) return onTyped({ ...typed, message: added.message });
     onHolidays(added.list);
-    setFrom('');
-    setTo('');
-    setDescription('');
+    onTyped(NOTHING_TYPED);
   };
   return (
     <div
+      ref={row}
       className="holiday-add"
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
@@ -106,15 +140,15 @@ function AddHolidays({ holidays, onHolidays }: { holidays: readonly Holiday[]; o
     >
       <label className="field">
         From
-        <input type="date" min={PLAN_DATE_MIN} max={PLAN_DATE_MAX} value={from} onChange={(e) => setFrom(e.target.value)} />
+        <input type="date" min={PLAN_DATE_MIN} max={PLAN_DATE_MAX} value={from} onChange={(e) => onTyped({ ...typed, from: e.target.value })} />
       </label>
       <label className="field">
         To (optional)
-        <input type="date" min={from || PLAN_DATE_MIN} max={PLAN_DATE_MAX} value={to} onChange={(e) => setTo(e.target.value)} />
+        <input type="date" min={from || PLAN_DATE_MIN} max={PLAN_DATE_MAX} value={to} onChange={(e) => onTyped({ ...typed, to: e.target.value })} />
       </label>
       <label className="field holiday-add-text">
         Description
-        <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g. Songkran" />
+        <input value={description} onChange={(e) => onTyped({ ...typed, description: e.target.value })} placeholder="e.g. Songkran" />
       </label>
       <button type="button" className="btn" onClick={add}>
         Add
@@ -146,7 +180,10 @@ function HolidayList({ holidays, onHolidays, workingDays }: { holidays: readonly
               className="btn btn-icon btn-quiet"
               aria-label={`Remove holiday ${formatDateLong(h.date)}`}
               title="Remove"
-              onClick={() => onHolidays(holidays.filter((_, j) => j !== i))}
+              onClick={(e) => {
+                focusAfterRemoval(e.currentTarget.closest('fieldset'), '.holiday-list .btn-icon', i, '.holiday-add .btn');
+                onHolidays(holidays.filter((_, j) => j !== i));
+              }}
             >
               <X size={16} aria-hidden="true" />
             </button>

@@ -4,10 +4,15 @@ import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 /** Entries of a zip (stored or deflated), by name. */
 export function unzip(bytes: Uint8Array): Map<string, string> {
+  return new Map([...packed(bytes)].map(([name, { method, data }]) => [name, (method === 8 ? inflateRawSync(data) : data).toString('utf8')]));
+}
+
+/** Entries of a zip as they stand in it, compressed. */
+export function packed(bytes: Uint8Array): Map<string, { method: number; data: Buffer }> {
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let end = buf.length - 22;
   while (buf.readUInt32LE(end) !== 0x06054b50) end--;
-  const files = new Map<string, string>();
+  const files = new Map<string, { method: number; data: Buffer }>();
   let p = buf.readUInt32LE(end + 16);
   for (let n = buf.readUInt16LE(end + 10); n > 0; n--) {
     const method = buf.readUInt16LE(p + 10);
@@ -16,8 +21,7 @@ export function unzip(bytes: Uint8Array): Map<string, string> {
     const local = buf.readUInt32LE(p + 42);
     const name = buf.toString('utf8', p + 46, p + 46 + nameLength);
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
-    const data = buf.subarray(start, start + size);
-    files.set(name, (method === 8 ? inflateRawSync(data) : data).toString('utf8'));
+    files.set(name, { method, data: buf.subarray(start, start + size) });
     p += 46 + nameLength + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
   }
   return files;

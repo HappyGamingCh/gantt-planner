@@ -1,6 +1,7 @@
 // Hours plans (SPEC §5.14): a working day's hours on the clock. Hour k starts at Work Starts + k hours, after the
 // Break when it comes later; each lasts an hour. Times are minutes after midnight.
-import type { TimeSettings } from './types';
+import { addDays } from './dates';
+import type { ISODate, Project, TimeSettings } from './types';
 
 /** An hours plan's hours per day (§5.14), the unit its predecessor text is read in; undefined for a days plan. */
 export const hoursPerDayOf = (time: TimeSettings | undefined): number | undefined => (time?.unit === 'Hours' ? time.hoursPerDay : undefined);
@@ -36,6 +37,24 @@ export function finishIndexAt(minutes: number, t: TimeSettings): number {
   while (k < t.hoursPerDay && hourStart(k, t) < minutes) k++;
   return k - 1;
 }
+
+/**
+ * A finish, a milestone or a status time as Excel holds it (§4.8): the end of a working day that runs to midnight is
+ * written 23:59, so its date stays that day; read back it is 24:00 again.
+ */
+export const midnightEnd = (minutes: number | undefined, t: TimeSettings | undefined): number | undefined =>
+  minutes === 23 * 60 + 59 && t !== undefined && dayEnd(t) === 24 * 60 ? 24 * 60 : minutes;
+
+/** A finish, or a status time, at 00:00 as the end of the day before that it is (§4.8, §5.14). */
+export const endMoment = (date: ISODate, minutes: number | undefined): { date: ISODate; time?: number } =>
+  minutes === 0 ? { date: addDays(date, -1), time: 24 * 60 } : { date, time: minutes };
+
+/**
+ * The status date and time everything is calculated from (§5.14): an hours plan's 00:00 is the end of the day before,
+ * which is what Save writes (§4.8). The header keeps what was typed.
+ */
+export const statusMoment = ({ statusDate, statusTime, time }: Pick<Project, 'statusDate' | 'statusTime' | 'time'>): { date: ISODate; time?: number } =>
+  time?.unit === 'Hours' ? endMoment(statusDate, statusTime) : { date: statusDate };
 
 /** The share of the working day worked by `minutes` (0–1), for drawing a time inside a day column. */
 export function dayFraction(minutes: number, t: TimeSettings): number {

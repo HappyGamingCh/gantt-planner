@@ -1,9 +1,14 @@
 // What the report shows (SPEC §9.3), derived from the computed plan. Pure functions.
 import { HEATMAP_DAILY_MAX_SPAN, HEATMAP_DAYS, HEATMAP_WEEKS, type ReportOptions } from '../../config';
+import { statusSlotOf } from '../../engine/actuals';
 import { planCalendar } from '../../engine/compute';
 import { addDays, dayOfWeek, toDayNumber } from '../../engine/dates';
+import { statusMoment } from '../../engine/hours';
+import { isAssignee, UNASSIGNED } from '../../engine/progress';
+import { finishSlotOf, startSlotOf } from '../../engine/schedule';
+import { pctInt } from '../../engine/scurve';
 import type { AssigneeSummary, ComputeResult, ISODate, Plan, SCurvePoint } from '../../engine/types';
-import type { Row } from '../../store/selectors';
+import { assigneeKey, type Row } from '../../store/selectors';
 import { formatDateLong, formatPct, formatPts, formatSigned, formatVariance, plural, unitOf, withClock } from '../common/format';
 
 export const isMilestone = ({ r }: Row) => r.plannedDuration === 0;
@@ -29,18 +34,29 @@ export function lateSummary(rows: readonly Row[]): { tasks: number; milestones: 
   return { tasks: late.length - milestoneCount, milestones: milestoneCount };
 }
 
-/** In (SD, SD + N days]: the look-ahead window (§9.3). */
-const inWindow = (sd: ISODate, days: number) => {
+type Dated = Pick<Plan, 'project' | 'holidays'>;
+
+/**
+ * The look-ahead window (§9.3): (SD, SD + N days], in an hours plan from the status time (§5.14), so what is left of the
+ * status date is in it. A task starts or finishes in the window when it does so after the last slot done.
+ */
+function lookAheadWindow(plan: Dated, days: number) {
+  const { date: sd, time: statusTime } = statusMoment(plan.project);
+  const cal = planCalendar(plan);
+  const done = statusSlotOf(sd, statusTime, cal);
   const end = addDays(sd, days);
-  return (d: ISODate) => d > sd && d <= end;
-};
+  return {
+    starts: ({ r }: Row) => r.forecastStart <= end && startSlotOf(cal, r.forecastStart, r.forecastStartPM, r.forecastStartTime) > done,
+    finishes: ({ r }: Row) => r.forecastFinish <= end && finishSlotOf(cal, r.forecastFinish, r.forecastFinishMidday, r.forecastFinishTime) > done,
+  };
+}
 
 /** Look-ahead: unfinished tasks in progress, plus those starting or finishing in the window; by forecast start. */
-export function lookAhead(rows: readonly Row[], sd: ISODate, days: number): Row[] {
-  const inside = inWindow(sd, days);
+export function lookAhead(rows: readonly Row[], plan: Dated, days: number): Row[] {
+  const { starts, finishes } = lookAheadWindow(plan, days);
   return rows
-    .filter((row) => row.r.status !== 'Completed' && (started(row) || inside(row.r.forecastStart) || inside(row.r.forecastFinish)))
-    .sort((a, b) => a.r.forecastStart.localeCompare(b.r.forecastStart) || a.task.id - b.task.id);
+    .filter((row) => row.r.status !== 'Completed' && (started(row) || starts(row) || finishes(row)))
+    .sort((a, b) => a.r.forecastStart.localeCompare(b.r.forecastStart) || (a.r.forecastStartTime ?? 0) - (b.r.forecastStartTime ?? 0) || a.task.id - b.task.id);
 }
 
 export function milestones(rows: readonly Row[]): Row[] {
@@ -68,7 +84,7 @@ export function assigneesByVariance(list: readonly AssigneeSummary[]): AssigneeS
  * Key messages (§9.3): at most five plain sentences, the same numbers as the KPI strip. When every task is
  * Completed, message 2 reads "Finished on …" and the look-ahead message is left out.
  */
-export function keyMessages(result: ComputeResult, rows: readonly Row[], sd: ISODate, days: number): string[] {
+export function keyMessages(result: ComputeResult, rows: readonly Row[], plan: Dated, days: number): string[] {
   const s = result.summary;
   // A plan without tasks is not "On track" (the KPI cards show "—" too).
   if (s.counts.total === 0) return ['No tasks yet.'];
@@ -78,15 +94,17 @@ export function keyMessages(result: ComputeResult, rows: readonly Row[], sd: ISO
   const unit = s.plannedStartTime !== undefined ? 'working hour' : 'working day'; // an hours plan counts hours (§5.14)
   const late = lateTasks(rows.filter((row) => !isMilestone(row)));
   const worst = late[0];
-  const inside = inWindow(sd, days);
-  const tasks = rows.filter((row) => !isMilestone(row));
-  const starts = tasks.filter((row) => inside(row.r.forecastStart)).length;
-  const finishes = tasks.filter((row) => inside(row.r.forecastFinish)).length;
-  const pct = (n: number) => `${formatSigned(Math.round(n))}%`;
+  const ahead = lookAheadWindow(plan, days);
+  const tasks = rows.filter((row) => !isMilestone(row) && row.r.status !== 'Completed');
+  const starts = tasks.filter(ahead.starts).length;
+  const finishes = tasks.filter(ahead.finishes).length;
+  const pct = (n: number) => `${formatSigned(pctInt(n))}%`;
+  // No working time apart, yet maybe another date: the plan ends on Saturday, the work on Sunday, a day off.
+  const sameFinish = s.forecastFinish === s.plannedFinish && s.forecastFinishTime === s.plannedFinishTime;
   const messages = [
     `Overall progress is ${formatPct(s.actualPct)} against a plan of ${formatPct(s.plannedPct)} (${formatPts(s.variancePts)}, ${s.state}).`,
     s.finishVariance === 0
-      ? `${finish}, on the planned finish date.`
+      ? `${finish}, ${sameFinish ? 'on the planned finish date' : `on time (planned ${withClock(formatDateLong(s.plannedFinish), s.plannedFinishTime)})`}.`
       : `${finish}, ${plural(slip, unit)} ${s.finishVariance > 0 ? 'after' : 'before'} the planned finish.`,
     worst
       ? `${plural(late.length, 'task')} ${late.length === 1 ? 'is' : 'are'} late; the largest delay is #${worst.task.id} ${worst.task.name} (${formatVariance(worst.r.variance, unitOf(worst.r))}).`
@@ -111,24 +129,29 @@ export interface Workload {
 
 /**
  * Workload heatmap (§9.3): unfinished tasks per assignee whose forecast window overlaps each column. When the
- * forecast finish is at most 42 days after Project Start, one column per day for SD+1 … min(SD+14, forecast finish);
- * otherwise one column per week from the week of SD to the week of the forecast finish, at most 8. No columns when
- * no task is open or those ranges are empty (the page then shows a note).
+ * forecast finish is at most 42 days after Project Start, one column per day for SD+1 … min(SD+14, forecast finish)
+ * (from SD itself when an hours plan has working hours left on it); otherwise one column per week from the week of SD
+ * to the week of the forecast finish, at most 8. No columns when no task is open or those ranges are empty (the page
+ * then shows a note).
  */
 export function workload(rows: readonly Row[], names: readonly string[], plan: Pick<Plan, 'project' | 'holidays'>, forecastFinish: ISODate): Workload {
-  const sd = plan.project.statusDate;
+  const { date: sd, time: statusTime } = statusMoment(plan.project);
   const daily = addDays(plan.project.projectStart, HEATMAP_DAILY_MAX_SPAN) >= forecastFinish;
   const open = rows.filter((row) => !isMilestone(row) && row.r.status !== 'Completed');
   const clamp = (n: number, max: number) => (open.length === 0 ? 0 : Math.min(max, Math.max(0, n)));
-  const assignedTo = (row: Row, name: string) =>
-    name === 'Unassigned' ? row.task.assigned.length === 0 : row.task.assigned.some((a) => a.trim().toLowerCase() === name.toLowerCase());
+  const assignedTo = (row: Row, name: string) => {
+    const names = row.task.assigned.map(assigneeKey).filter(isAssignee);
+    return name === UNASSIGNED ? names.length === 0 : names.includes(assigneeKey(name));
+  };
   const count = (name: string, from: ISODate, to: ISODate) =>
     open.filter((row) => assignedTo(row, name) && row.r.forecastStart <= to && row.r.forecastFinish >= from).length;
 
   if (daily) {
-    const isWorkday = planCalendar(plan).isWorkday;
-    const columns = Array.from({ length: clamp(toDayNumber(forecastFinish) - toDayNumber(sd), HEATMAP_DAYS) }, (_, i) => addDays(sd, i + 1));
-    const holiday = columns.map((d) => !isWorkday(d));
+    const cal = planCalendar(plan);
+    const next = cal.dayOf(cal.snapSlot(statusSlotOf(sd, statusTime, cal) + 1)); // the day work goes on
+    const from = next === sd ? sd : addDays(sd, 1);
+    const columns = Array.from({ length: clamp(toDayNumber(forecastFinish) - toDayNumber(from) + 1, HEATMAP_DAYS) }, (_, i) => addDays(from, i));
+    const holiday = columns.map((d) => !cal.isWorkday(d));
     return { unit: 'day', columns, holiday, counts: names.map((name) => columns.map((d, j) => (holiday[j] ? 0 : count(name, d, d)))) };
   }
   const monday = addDays(sd, -((dayOfWeek(sd) + 6) % 7));

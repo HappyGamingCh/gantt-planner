@@ -14,9 +14,9 @@ export function tableText(rows: readonly (readonly string[])[]): string {
 }
 
 /**
- * The cell in quotation marks that starts at `i`, if the marks are Excel's: it quotes only a cell with a line break (a
- * line feed; rows end in CR LF), and doubles the marks inside. Any other mark is part of the text ("Hot work" permit, a
- * ditto mark), or everything up to the next mark would be swallowed.
+ * The cell in quotation marks that starts at `i`, if the marks are Excel's: it quotes a cell with a line break (a line
+ * feed; rows end in CR LF) or one that starts with a mark, and doubles the marks inside. Any other mark is part of the
+ * text ("Hot work" permit, a ditto mark), or everything up to the next mark would be swallowed.
  */
 function quotedCell(text: string, i: number): { value: string; end: number } | undefined {
   if (text[i] !== '"') return undefined;
@@ -24,7 +24,8 @@ function quotedCell(text: string, i: number): { value: string; end: number } | u
   while (close >= 0 && text[close + 1] === '"') close = text.indexOf('"', close + 2);
   if (close < 0 || !/^[\t\r\n]?$/.test(text.slice(close + 1, close + 2))) return undefined;
   const inside = text.slice(i + 1, close);
-  if (!/\n|""/.test(inside) || /\t|\r\n/.test(inside) || inside.trim() === '') return undefined;
+  if (!/\n|""/.test(inside) || /\t|\r\n/.test(inside)) return undefined;
+  if (inside.trim() === '' && !text.includes('\r\n')) return undefined; // two ditto marks, one below the other
   return { value: inside.replace(/""/g, '"'), end: close + 1 };
 }
 

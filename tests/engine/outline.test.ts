@@ -105,6 +105,13 @@ describe('major task roll-up (§5.12)', () => {
     expect(result.byAssignee.map((a) => [a.name, a.tasks])).toEqual([['Unassigned', 3]]);
   });
 
+  it('a name only its own row has is no assignee: not a new resource either (§4.4, §5.3 step 9)', () => {
+    const result = run([{ ...tasks[0]!, assigned: ['Crew Z', 'crew a'] }, { ...tasks[1]!, assigned: ['Crew A', 'Crew B'] }, ...tasks.slice(2)], {}, [], [{ name: 'Crew A' }]);
+    expect(result.changes.filter((c) => c.field === 'Resources').map((c) => [c.taskId, c.to])).toEqual([[2, 'Crew B']]);
+    expect(result.issues.filter((i) => i.code === 'W_NEW_RESOURCE').map((i) => i.message)).toEqual(['Added "Crew B" to Resources']);
+    expect(result.byAssignee.map((a) => a.name)).not.toContain('Crew Z');
+  });
+
   it('a link to a major task is E_SUMMARY_LINK; predecessors on one are W_SUMMARY_PREDS', () => {
     const result = run([...tasks.map((t) => (t.id === 1 ? { ...t, predecessorsText: '5' } : t.id === 5 ? { ...t, predecessorsText: '1' } : t))]);
     expect(issuesOf(result, 5)).toEqual(['E_SUMMARY_LINK']);
@@ -127,8 +134,13 @@ describe('major task roll-up (§5.12)', () => {
     expect(taskOf(result, 2).critical).toBe(false);
   });
 
+  it('its progress is 100 only when every task is done, and 0 only when none has any (§7.2)', () => {
+    const group = (...progress: number[]) => taskOf(run([makeTask(1, { level: 1 }), ...progress.map((p, i) => makeTask(i + 2, { level: 2, plannedDuration: 1, progress: p }))]), 1).progress;
+    expect([group(100, 99), group(1, 0, 0), group(100, 100), group(0, 0), group(50, 51)]).toEqual([99, 1, 100, 0, 51]);
+  });
+
   it('a group of milestones on one day has duration 0', () => {
     const ms = [makeTask(1, { level: 1 }), makeTask(2, { level: 2, plannedStart: '2026-11-05', plannedDuration: 0 }), makeTask(3, { level: 2, plannedStart: '2026-11-05', plannedDuration: 0 })];
-    expect(taskOf(run(ms), 1)).toMatchObject({ plannedDuration: 0, progress: 0 });
+    expect(taskOf(run(ms), 1)).toMatchObject({ plannedDuration: 0, progress: 0, plannedPctAtSD: 100 }); // both due by 13 Nov
   });
 });

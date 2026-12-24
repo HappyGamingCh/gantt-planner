@@ -12,8 +12,9 @@ export function NewPlanDialog() {
   const [owner, setOwner] = useState('');
   const startInput = useRef<HTMLInputElement>(null);
   const create = () => {
-    // A start outside 1950–2199 (a year typed in part): the dialog stays open and the field says why, above the dialog.
-    if (projectStart !== '' && !isPlanDate(projectStart)) {
+    // A start typed only in part, which the browser gives as blank, or outside 1950–2199 (a year typed in part): the
+    // dialog stays open and the field says why, above the dialog.
+    if (startInput.current?.validity.badInput || (projectStart !== '' && !isPlanDate(projectStart))) {
       if (startInput.current?.reportValidity() !== false) showToast(DATE_RANGE_MESSAGE);
       return;
     }

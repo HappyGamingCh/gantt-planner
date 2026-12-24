@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createCalendar } from '../../src/engine/calendar';
+import { computePlan } from '../../src/engine/compute';
 import { scheduleState } from '../../src/engine/progress';
 import { plannedPct } from '../../src/engine/scurve';
-import { makeTask, run } from './helpers';
+import type { ComputeResult } from '../../src/engine/types';
+import { issuesOf, makeProject, makeTask, run } from './helpers';
 
 describe('plannedPct', () => {
   const task = { plannedStart: '2026-11-02', plannedDuration: 5, plannedFinish: '2026-11-06' };
@@ -129,5 +131,16 @@ describe('progress by assignee', () => {
     const r = run(tasks, {}, [], resources);
     expect(r.issues.filter((i) => i.code === 'W_NEW_RESOURCE').map((i) => i.message)).toEqual(['Added "Carol" to Resources']);
     expect(r.changes).toContainEqual({ taskId: 4, field: 'Resources', from: undefined, to: 'Carol', kind: 'filled', reason: 'New assignee' });
+    // The word "Unassigned" typed as a name is nobody: Save adds no such person (§4.4).
+    expect(issuesOf(run([makeTask(1, { plannedDuration: 1, assigned: [' unassigned'] })]))).toEqual([]);
+  });
+
+  it('reports nobody while the Resources sheet couldn’t be read: Save adds nobody to it (§4.4)', () => {
+    const plan = { project: makeProject(), tasks, resources: [], holidays: [] };
+    const news = (r: ComputeResult) => [r.issues.filter((i) => i.code === 'W_NEW_RESOURCE').length, r.changes.filter((c) => c.field === 'Resources').length];
+    expect(news(computePlan(plan))).toEqual([3, 3]);
+    const unread = computePlan({ ...plan, resourcesUnread: true });
+    expect(news(unread)).toEqual([0, 0]);
+    expect(unread.byAssignee.map((a) => a.name)).toEqual(['Alice', 'Bob', 'Carol', 'Unassigned']);
   });
 });

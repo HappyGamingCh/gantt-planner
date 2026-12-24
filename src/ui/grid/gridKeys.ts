@@ -115,6 +115,7 @@ const BLANK: Partial<Record<EditField, EditValue>> = { assigned: [], predecessor
  * step; clearing Actual Finish puts progress at 99), or says why the cell can't be cleared.
  */
 export function clearCell(row: Row, c: Column, mode: Project['mode']): void {
+  if (c.key === 'scope') return showToast('Set Scope in the task details');
   if (!c.field || !c.editor) return showToast("Calculated — this cell can't be cleared.");
   const reason = readOnlyReason(c.field, row.task, row.r, mode);
   if (reason) return showToast(reason);

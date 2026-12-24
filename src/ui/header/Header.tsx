@@ -2,19 +2,20 @@
 // Print Gantt, More.
 import { Activity, CalendarDays, FileDown, FilePlus, Info, Keyboard, ListOrdered, Lock, MoreHorizontal, PencilLine, PencilRuler, Printer, SaveAll, Settings, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { isPlanDate, PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
-import { dayEnd, formatTime as clock, parseTime } from '../../engine/hours';
-import type { TimeSettings } from '../../engine/types';
-import { askRenumber, DATE_RANGE_MESSAGE, setMode, setStatusDate, updateProject } from '../../store/edit';
+import { SAMPLE_FILE_NAME } from '../../sample/sampleWorkbook';
+import { askRenumber, setMode, updateProject } from '../../store/edit';
 import { askNewPlan, downloadTemplate, openPicked, save, saveAs } from '../../store/files';
 import { changesUnsaved } from '../../store/selectors';
 import { openSettings } from '../../store/settings';
-import { openIssues, openPrint, openReport, showToast, todayISO, useStore, type State } from '../../store/store';
+import { openIssues, openPrint, openReport, useStore, type State } from '../../store/store';
 import { AppMark } from '../common/AppMark';
-import { formatDayMonth, formatTime } from '../common/format';
+import { ignoreHeldEnter } from '../common/focus';
+import { formatTime } from '../common/format';
 import { Menu } from '../common/Menu';
 import { Segmented } from '../common/Segmented';
+import { shortcutKey } from '../common/windowEvents';
 import { IssuesBadge } from '../issues/IssuesBadge';
+import { StatusDate } from './StatusDate';
 import './Header.css';
 
 // §7.4: each option says what its mode is for (icon + tooltip); the icon is aria-hidden, so the option's text (and
@@ -29,13 +30,23 @@ const MODES = [
   { value: 'Track', label: 'Track', icon: <Activity size={14} aria-hidden="true" />, title: 'Track mode: update progress against the baseline' },
 ] as const;
 
+/**
+ * Whether the file holds the plan while nothing is unsaved: the one it was opened from or saved to. Not the sample, which
+ * has none yet (§7.10), nor a download, which the app can't follow to the disk (§3.5): Save stays on for these.
+ */
+const inFile = (s: State) => !!s.file?.handle || (!s.savedAt && s.file?.name !== SAMPLE_FILE_NAME);
+
+/** §7.4 Save is off while there is nothing to save. */
+const canSave = (s: State) => !s.busy && (s.dirty || !inFile(s));
+
+/** §7.4 The file chip's save state. */
 function saveState(s: State): string {
   if (s.busy === 'opening') return s.opening ? `Opening ${s.opening}…` : 'Opening…';
   if (s.busy === 'saving') return 'Saving…';
   if (s.dirty) return 'Unsaved changes';
   // Without a handle, Save was a download (fallback, §3.5): the app can't tell that the file reached the disk.
   if (s.savedAt) return `${s.file?.handle ? 'Saved' : 'Downloaded'} ${formatTime(s.savedAt)}`;
-  return s.file?.handle ? 'Saved' : 'Not saved yet';
+  return inFile(s) ? 'Saved' : 'Not saved yet';
 }
 
 /** Fallback (§3.5): until the first download, the file chip says where Save will put the plan. */
@@ -44,7 +55,7 @@ export const downloadHint = (s: State) => s.fallback && !s.busy && !s.file?.hand
 export function Header() {
   const project = useStore((s) => s.plan?.project);
   const busy = useStore((s) => !!s.busy);
-  const canSave = useStore((s) => !s.busy && (s.dirty || !s.file?.handle));
+  const saves = useStore(canSave);
   const setDialog = (dialog: State['dialog']) => useStore.setState({ dialog });
   if (!project) return null;
   return (
@@ -63,7 +74,8 @@ export function Header() {
         <button type="button" className="btn" onClick={openPicked} disabled={busy} title="Open (Ctrl+O)">
           Open
         </button>
-        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={!canSave} title="Save (Ctrl+S)">
+        {/* aria-disabled, not disabled, as Today is: a button that turns itself off keeps the keyboard focus (§10) */}
+        <button type="button" className="btn btn-primary" onClick={() => saves && void save()} aria-disabled={!saves} title="Save (Ctrl+S)">
           Save
         </button>
         <button type="button" className="btn" onClick={openReport} title="Progress report to print or save as PDF">
@@ -114,13 +126,22 @@ export function ModeSwitch({ mode }: { mode: 'Plan' | 'Track' }) {
   );
 }
 
-/** Click the name to rename the project; Enter saves, Esc cancels. */
+/**
+ * Click the name to rename the project; Enter saves, Esc cancels. After these and Ctrl+S, which saves the name too, the
+ * name has the keyboard focus again; a click elsewhere takes it there.
+ */
 function ProjectName({ name }: { name: string }) {
   const [editing, setEditing] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const byKey = useRef(false);
+  useEffect(() => {
+    if (!editing && byKey.current) button.current?.focus();
+    byKey.current = false;
+  }, [editing]);
   if (!editing) {
     return (
       <h1>
-        <button type="button" className="name-button" title="Rename the project" onClick={() => setEditing(true)}>
+        <button ref={button} type="button" className="name-button" title="Rename the project" onClick={() => setEditing(true)} onKeyDown={ignoreHeldEnter}>
           {name}
         </button>
       </h1>
@@ -139,7 +160,11 @@ function ProjectName({ name }: { name: string }) {
       onFocus={(e) => e.target.select()}
       onBlur={(e) => done(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') done(e.currentTarget.value);
+        byKey.current = e.key === 'Enter' || e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && shortcutKey(e) === 's');
+        if (e.key === 'Enter') {
+          e.preventDefault(); // or the same press clicks the name, which has the focus by then
+          done(e.currentTarget.value);
+        }
         if (e.key === 'Escape') setEditing(false);
       }}
     />
@@ -149,6 +174,7 @@ function ProjectName({ name }: { name: string }) {
 function FileChip() {
   const fileName = useStore((s) => s.file?.name ?? '');
   const state = useStore(saveState);
+  const opening = useStore((s) => s.busy === 'opening');
   const dirty = useStore((s) => s.dirty);
   // Changes the last Save hasn't written yet (load fills, plan recalculations); a saved list is no reason to look.
   const unsaved = useStore(changesUnsaved);
@@ -158,123 +184,21 @@ function FileChip() {
       <span className="file-name">{fileName}</span>
       <span aria-hidden="true">·</span>
       {dirty && <span className="dot" aria-hidden="true" />}
-      {dirty && unsaved ? (
+      {dirty && unsaved && !opening ? (
         <button type="button" className="file-state-link" onClick={() => openIssues('changes')} title="Show what the app filled or corrected">
           {state}
         </button>
       ) : (
-        <span>{state}</span>
+        <span className={opening ? 'file-opening' : undefined}>{state}</span>
       )}
       {downloads && (
         <>
           <span aria-hidden="true">·</span>
-          <span title="Your browser can't save directly to the file. Saving will download a new copy.">Save downloads a copy</span>
+          <span className="file-hint" title="Your browser can't save directly to the file. Saving will download a new copy.">
+            Save downloads a copy
+          </span>
         </>
       )}
     </p>
-  );
-}
-
-/**
- * A status date typed in the header, once the user is done with it: the date to set, or null to go back to the plan's
- * date. `refused` = say why: a whole date outside 1950–2199 (§4.7), such as a year typed only in part (0202).
- */
-export function settleStatusDate(text: string, current: string): { value: string | null; refused: boolean } {
-  if (text === current || text === '') return { value: null, refused: false };
-  return isPlanDate(text) ? { value: text, refused: false } : { value: null, refused: true };
-}
-
-/**
- * An hours plan's status time (§7.4, §5.14), set like the date: on Enter or leaving the field, or at once from a
- * picker. Without one, it shows the end of the working day.
- */
-function StatusTime({ date, minutes }: { date: string; minutes: number }) {
-  const value = clock(Math.min(23 * 60 + 59, minutes));
-  const [draft, setDraft] = useState(value);
-  const keyAt = useRef(-Infinity);
-  useEffect(() => setDraft(value), [value]);
-  const done = (text: string) => {
-    const t = parseTime(text);
-    if (t !== undefined && text !== value) setStatusDate(date, t);
-    else setDraft(value);
-  };
-  return (
-    <input
-      type="time"
-      step={60}
-      className="status-date-input"
-      aria-label="Status time"
-      value={draft}
-      onKeyDown={(e) => {
-        keyAt.current = e.timeStamp;
-        if (e.key === 'Enter') done(e.currentTarget.value);
-        if (e.key === 'Escape') setDraft(value);
-      }}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const t = parseTime(e.target.value);
-        // No key just pressed: a pick, set at once. Typing waits for Enter or blur.
-        if (e.timeStamp - keyAt.current > 100 && t !== undefined) setStatusDate(date, t);
-      }}
-      onBlur={(e) => done(e.target.value)}
-    />
-  );
-}
-
-/**
- * §7.4 Status date input and "Today"; a hint when it isn't today. Typed text is a draft, set on Enter or on leaving
- * the field (one undo step), so the half-typed years the input reports on each key (0002, 0020, 0202) never reach the
- * plan; a date picked in the calendar is set at once. Esc puts the plan's date back.
- */
-function StatusDate({ date, hours, statusTime }: { date: string; hours?: TimeSettings; statusTime?: number }) {
-  const today = todayISO();
-  const [draft, setDraft] = useState(date);
-  const keyAt = useRef(-Infinity); // when a key was last pressed in the field
-  useEffect(() => setDraft(date), [date]);
-  const done = (text: string) => {
-    const { value, refused } = settleStatusDate(text, date);
-    if (value) setStatusDate(value);
-    else setDraft(date);
-    if (refused) showToast(DATE_RANGE_MESSAGE);
-  };
-  return (
-    <div className="status-date" title={hours ? 'Progress is reported as of this time' : 'Progress is reported as of the end of this day'}>
-      <label className="status-date-label" htmlFor="status-date">
-        Status date
-      </label>
-      <span className="status-date-when">
-        <input
-          id="status-date"
-          type="date"
-          className="status-date-input"
-          min={PLAN_DATE_MIN}
-          max={PLAN_DATE_MAX}
-          value={draft}
-          onKeyDown={(e) => {
-            keyAt.current = e.timeStamp;
-            if (e.key === 'Enter') done(e.currentTarget.value);
-            if (e.key === 'Escape') setDraft(date);
-          }}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            // No key just pressed: a pick in the calendar, set at once. Typing waits for Enter or blur.
-            if (e.timeStamp - keyAt.current > 100 && isPlanDate(e.target.value)) setStatusDate(e.target.value);
-          }}
-          onBlur={(e) => done(e.target.value)}
-        />
-        {hours && <StatusTime date={date} minutes={statusTime ?? dayEnd(hours)} />}
-      </span>
-      <button
-        type="button"
-        className="btn-link"
-        // A click leaves focus where it is, so a half-typed date isn't refused (with a toast) on its way to today's.
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => setStatusDate(today)}
-        disabled={date === today}
-      >
-        Today
-      </button>
-      {date !== today && <span className="status-date-hint">Today is {formatDayMonth(today)}</span>}
-    </div>
   );
 }

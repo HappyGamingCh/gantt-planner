@@ -101,8 +101,8 @@
   background: transparent;
 }
 
-/* Unavailable but still focusable (Undo / Redo with nothing to undo, drawer ↑ ↓ at the ends): looks like :disabled,
-   keeps its Tab stop and its tooltip. */
+/* Unavailable but still focusable (Undo / Redo with nothing to undo, drawer ↑ ↓ at the ends, Save with nothing to save):
+   looks like :disabled, keeps its Tab stop and its tooltip. */
 .btn[aria-disabled='true'],
 .btn[aria-disabled='true']:hover,
 .btn[aria-disabled='true']:active {
@@ -111,6 +111,12 @@
   box-shadow: none;
   color: var(--text-disabled);
   cursor: not-allowed;
+}
+
+.btn-primary[aria-disabled='true'],
+.btn-primary[aria-disabled='true']:hover,
+.btn-primary[aria-disabled='true']:active {
+  background: var(--surface-2);
 }
 
 .btn-quiet[aria-disabled='true'],
@@ -170,7 +176,9 @@
   text-decoration: underline;
 }
 
-.btn-link:disabled {
+.btn-link:disabled,
+.btn-link[aria-disabled='true'],
+.btn-link[aria-disabled='true']:hover {
   color: var(--text-disabled);
   text-decoration: none;
   cursor: default;
@@ -180,7 +188,7 @@
 /* The field skin (Office/Fluent look): a light box with a darker bottom edge (3.27:1, WCAG 1.4.11). :where() keeps
    it at zero specificity: areas set only size, padding and font on these fields, never border, background or colour.
    The base reset (base.css) is zero-specificity too and loads first, so the skin's colour wins over `color: inherit`. */
-:where(.field input, .field select, .drawer-input, .status-date-input, .pred-list select, .lag-input,
+:where(.field input, .field select, .settings-break input, .drawer-input, .status-date-input, .pred-list select, .lag-input,
        .progress-number input, .picker input, .name-input, .search, .assignee-input) {
   border: 1px solid var(--border-strong);
   border-bottom-color: var(--field-edge);
@@ -190,18 +198,18 @@
   transition: border-color var(--ease);
 }
 
-:where(.field input, .field select, .drawer-input, .status-date-input, .pred-list select, .lag-input,
+:where(.field input, .field select, .settings-break input, .drawer-input, .status-date-input, .pred-list select, .lag-input,
        .progress-number input, .picker input, .name-input, .search, .assignee-input):hover {
   border-color: var(--field-edge);
 }
 
-:where(.field input, .field select, .drawer-input, .status-date-input, .pred-list select, .lag-input,
+:where(.field input, .field select, .settings-break input, .drawer-input, .status-date-input, .pred-list select, .lag-input,
        .progress-number input, .picker input, .name-input):focus,
 :where(.search, .assignee-input):focus-within {
   border-color: var(--accent);
 }
 
-:where(.field input, .field select, .drawer-input, .status-date-input, .pred-list select, .lag-input,
+:where(.field input, .field select, .settings-break input, .drawer-input, .status-date-input, .pred-list select, .lag-input,
        .progress-number input, .picker input):disabled {
   border-color: var(--border);
   background: var(--surface-2);
@@ -555,6 +563,7 @@ input[type='date'][data-empty]:not(:focus)::-webkit-datetime-edit-text {
 
 .toast > span {
   min-width: 0;
+  overflow-wrap: anywhere; /* a long file name without a space */
 }
 
 .toast .btn-link {
@@ -576,9 +585,11 @@ input[type='date'][data-empty]:not(:focus)::-webkit-datetime-edit-text {
   outline-color: var(--accent-soft);
 }
 
-/* Toasts and the drop overlay are screen-only: Chrome would repeat these fixed boxes on every printed page (§9.2). */
+/* Toasts, dialogs and the overlays are screen-only: Chrome would repeat these fixed boxes on every printed page (§9.2). */
 @media print {
   .toast,
+  .dialog,
+  .busy-overlay,
   .drop-overlay {
     display: none !important;
   }

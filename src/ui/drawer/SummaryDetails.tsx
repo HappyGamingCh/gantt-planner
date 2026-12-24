@@ -1,6 +1,6 @@
 // A major task in the drawer (SPEC §7.9): its calculated values, read-only; only its name and Remarks are the user's.
 import type { TaskResult } from '../../engine/types';
-import { formatDate, formatDays, formatVariance, placeText, plural, unitOf } from '../common/format';
+import { formatDate, formatDays, formatVariance, placeText, plural, unitOf, withClock } from '../common/format';
 
 export function SummaryDetails({ r }: { r: TaskResult }) {
   const finish = r.summary?.actualFinish;
@@ -16,10 +16,10 @@ export function SummaryDetails({ r }: { r: TaskResult }) {
         <dt>Progress</dt>
         <dd>{r.progress}%</dd>
         <dt>Actual</dt>
-        <dd>{r.actualStart ? `${formatDate(r.actualStart)} → ${finish ? formatDate(finish) : '…'}` : '—'}</dd>
+        <dd>{r.actualStart ? `${withClock(formatDate(r.actualStart), r.actualStartTime)} → ${finish ? withClock(formatDate(finish), r.actualFinishTime) : '…'}` : '—'}</dd>
         <dt>Forecast</dt>
         <dd>
-          {placeText(r, 'forecast', 'start')} → {placeText(r, 'forecast', 'finish')}
+          {r.status === 'Cancelled' ? 'Cancelled: no forecast.' : `${placeText(r, 'forecast', 'start')} → ${placeText(r, 'forecast', 'finish')}`}
           {r.variance !== 0 && (
             <>
               {' · '}

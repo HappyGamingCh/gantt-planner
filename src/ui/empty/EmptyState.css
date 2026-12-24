@@ -53,6 +53,7 @@
 
 .empty-status {
   margin: var(--sp-4) 0 0;
+  overflow-wrap: anywhere; /* a long file name without a space */
   color: var(--text-2);
   font-size: var(--fs-md);
 }

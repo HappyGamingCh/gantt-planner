@@ -294,6 +294,7 @@ textarea.drawer-input {
 .pred-list,
 .succ-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* no wider than the drawer: a long name gives way, so a link's type, lag and × stay in view */
   gap: var(--sp-1);
   margin: 0;
   padding: 0;
@@ -354,6 +355,7 @@ textarea.drawer-input {
 .pred-invalid > span {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere; /* a long word without a space */
   line-height: var(--lh-ui);
 }
 

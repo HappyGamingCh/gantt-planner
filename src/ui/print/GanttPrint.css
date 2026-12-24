@@ -150,6 +150,12 @@
   display: block;
 }
 
+/* Track mode: the first row's critical ring reaches 2 px over the chart. Plan mode's arrows end at its edge. */
+.print-chart > svg.gantt-track {
+  overflow: visible;
+  clip-path: inset(-2px 0 0);
+}
+
 /* Under the chart on every page; wraps onto more lines when needed (its height is measured, GanttPrint.tsx) */
 .print-legend {
   display: flex;

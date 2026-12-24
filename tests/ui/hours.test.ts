@@ -77,7 +77,7 @@ describe('cells, bars and drag in an hours plan', () => {
     const width = (hours: boolean) => visibleColumns(DEFAULT_COLUMNS.Plan, hours).find((c) => c.key === 'start')!.width;
     expect(width(true) - width(false)).toBe(36);
     const printed = (hours: boolean) => printColumns(DEFAULT_COLUMNS.Plan, 'Plan', 'A3', hours).columns.find((c) => c.key === 'finish')!.width;
-    expect(printed(true) - printed(false)).toBe(28);
+    expect(printed(true) - printed(false)).toBe(33); // "28 Nov 26 08:00" is up to 84.6 px, plus the cell's 8
   });
 
   it('a bar runs from its start time to its finish time; a milestone sits at its moment', () => {

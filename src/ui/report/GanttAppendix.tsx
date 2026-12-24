@@ -6,7 +6,7 @@ import type { Plan } from '../../engine/types';
 import type { Row } from '../../store/selectors';
 import { MarkLabel, SummaryMark, TrackMark } from '../gantt/bars';
 import { rowDates } from '../gantt/Gantt';
-import { daysOff, fittedScale, ganttRange, gridColumns, hoursOf, showsHolidays, showsWeekends, statusX, weekendDays } from '../gantt/scale';
+import { daysOff, fittedScale, ganttRange, gridColumns, hoursOf, showsHolidays, showsWeekends, statusX, trackLabelRoom, weekendDays } from '../gantt/scale';
 import { Timeline } from '../gantt/Timeline';
 import { TIMELINE_HEIGHT } from '../../config';
 import { APPENDIX_LEGEND_HEIGHT, AppendixLegend } from './AppendixLegend';
@@ -16,8 +16,6 @@ import '../gantt/Gantt.css';
 const ROW = 26;
 const LABELS = 300;
 const CHART = 1040 - LABELS;
-/** Room kept after the last bar for its label: a milestone's "19 Oct · +12d" at --fs-sm plus its 6 px gap. */
-const TRACK_LABEL_ROOM = 100;
 /**
  * Printable height (190 mm ≈ 718.1 px) less the timeline header (TIMELINE_HEIGHT + its 1 px border = 45 px) and
  * the legend line under the chart (APPENDIX_LEGEND_HEIGHT): 25 rows, 715 px, about 3 px to spare. That only holds
@@ -28,8 +26,9 @@ const PER_PAGE = Math.floor((718 - (TIMELINE_HEIGHT + 1) - APPENDIX_LEGEND_HEIGH
 export function GanttAppendix({ plan, rows, band }: { plan: Plan; rows: Row[]; band: Band }) {
   if (rows.length === 0) return null;
   const sd = plan.project.statusDate;
+  const hours = hoursOf(plan.project.time);
   const range = ganttRange(rowDates(rows), sd, planCalendar(plan));
-  const scale = fittedScale(range.start, range.end, CHART, TRACK_LABEL_ROOM, hoursOf(plan.project.time));
+  const scale = fittedScale(range.start, range.end, CHART, trackLabelRoom(hours !== undefined), hours);
   const holidays = showsHolidays(scale) ? daysOff(range.start, scale.days, plan.holidays, plan.project.workingDays) : [];
   const pages = Array.from({ length: Math.ceil(rows.length / PER_PAGE) }, (_, i) => rows.slice(i * PER_PAGE, (i + 1) * PER_PAGE));
   const sdX = statusX(scale, sd, plan.project.statusTime);
@@ -42,7 +41,7 @@ export function GanttAppendix({ plan, rows, band }: { plan: Plan; rows: Row[]; b
         <Page key={p} band={band}>
           <div className="appendix">
             <div className="appendix-labels" style={{ width: LABELS }}>
-              <div className="appendix-head" style={{ height: TIMELINE_HEIGHT }}>
+              <div className="appendix-head" style={{ height: TIMELINE_HEIGHT + 1 }}>
                 <strong>Gantt{pages.length > 1 ? ` (${p + 1} of ${pages.length})` : ''}</strong>
                 <span>ID · Task</span>
               </div>
@@ -84,7 +83,7 @@ export function GanttAppendix({ plan, rows, band }: { plan: Plan; rows: Row[]; b
               </svg>
             </div>
           </div>
-          <AppendixLegend nonwork={holidays.length > 0} />
+          <AppendixLegend nonwork={holidays.length > 0} hours={hours !== undefined} />
         </Page>
       ))}
     </>

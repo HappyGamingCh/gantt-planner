@@ -21,6 +21,10 @@
   overflow-y: auto; /* a window too short for the lines and some of the table */
 }
 
+.paste-body {
+  display: contents; /* only there to catch Enter */
+}
+
 .dialog-paste .dialog-actions {
   margin-top: var(--sp-4);
 }

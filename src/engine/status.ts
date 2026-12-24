@@ -8,7 +8,9 @@ import type { Status } from './types';
  * counts hours, also for a completed task: its actual times are exact (§5.14).
  */
 export function taskVariance(plannedFinish: Slot, finishRef: Slot, completed: boolean, cal: Calendar): number {
-  if (cal.time.unit === 'Hours') return cal.slotDiff(plannedFinish, finishRef);
+  // A finish on a day off (weekend work) counts as the last working hour before it. (A start milestone comes as the end
+  // of the hour before it, compute.ts.)
+  if (cal.time.unit === 'Hours') return cal.slotDiff(cal.backSlot(plannedFinish), cal.backSlot(finishRef));
   return completed ? cal.workdayDiff(cal.dayOf(plannedFinish), cal.dayOf(finishRef)) : cal.slotDiff(plannedFinish, finishRef) / 2;
 }
 

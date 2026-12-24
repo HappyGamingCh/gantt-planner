@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import type { Project } from '../../engine/types';
 import { isOneValue, pasteText } from '../../store/paste';
 import { select, setCopied, showToast, useStore, type State } from '../../store/store';
-import { GRID_ID, isTyping } from '../common/focus';
+import { focusGrid, GRID_ID, isTyping } from '../common/focus';
 import { finishEdit } from '../common/windowEvents';
 import type { Column } from './columns';
 import { copyOf } from './copy';
@@ -63,6 +63,7 @@ export function useClipboard(grid: GridNow): void {
         // In a task's name box (as after + Add task) a list or a table is meant for the plan: the box saves what was typed.
         e.preventDefault();
         finishEdit();
+        focusGrid(); // the box is gone: the arrow keys go on from the pasted tasks
         select(Number(name));
         return pasteText(text, { id: Number(name), column: 'task', label: labelOf('task') });
       }

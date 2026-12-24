@@ -9,6 +9,9 @@ import { STATUS_LABEL } from './status';
 export const dateText = (row: Row, d: string | undefined, minutes: number | undefined, kind: 'start' | 'finish') =>
   !d ? '' : row.time ? withClock(formatDate(d), minutes ?? (kind === 'start' ? row.time.workStart : dayEnd(row.time))) : formatDate(d);
 
+/** Actual Finish as shown: the task's own, or a major task's roll-up (§5.12), whatever its row in the file said. */
+export const actualFinishOf = ({ task, r }: Row): string | undefined => (r.summary ? r.summary.actualFinish : task.actualFinish);
+
 /** A cell's text as the grid shows it, on one line. */
 export function cellText(key: ColumnKey | 'id' | 'task', row: Row): string {
   const { task, r } = row;
@@ -35,7 +38,7 @@ export function cellText(key: ColumnKey | 'id' | 'task', row: Row): string {
     case 'actualStart':
       return dateText(row, r.actualStart, r.actualStartTime, 'start');
     case 'actualFinish':
-      return dateText(row, task.actualFinish, r.actualFinishTime, 'finish');
+      return dateText(row, actualFinishOf(row), r.actualFinishTime, 'finish');
     case 'actualDuration':
       return r.actualDuration === undefined ? '' : formatDays(r.actualDuration, unit);
     case 'forecastStart':

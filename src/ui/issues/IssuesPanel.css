@@ -16,6 +16,11 @@
   animation: sheet-in 150ms ease-out;
 }
 
+/* The drawer has the focus itself after Enter or Esc in a field (§7.9): its ring inside, where the window doesn't cut it */
+.sheet:focus-visible {
+  outline-offset: -2px;
+}
+
 @keyframes sheet-in {
   from {
     transform: translateX(16px);
@@ -214,6 +219,7 @@ summary.problem-heading {
   display: grid;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere; /* a message quotes the text of a cell */
 }
 
 .problem-task {

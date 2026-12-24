@@ -4,10 +4,11 @@ import { ChevronDown, ChevronUp, Lock, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { ComputeResult, Plan, TimeSettings } from '../../engine/types';
 import { deleteTasks, editTask, finishSetByLink, leafIdsOf, readOnlyReason, setScope, type EditField } from '../../store/edit';
-import { linksOf } from '../../store/predecessors';
+import { successorsOf } from '../../store/predecessors';
+import { isMadeUp } from '../../store/rules';
 import { closeDrawer, drawerFocused, nameFocused, openDrawer, revealTask, useStore, type ScopeChoice } from '../../store/store';
 import { AssigneeInput } from '../common/AssigneeInput';
-import { restoreFocus } from '../common/focus';
+import { restoreFocus, tabFromField } from '../common/focus';
 import { dayEnd, formatTime as clock, hoursPerDayOf } from '../../engine/hours';
 import { formatVariance, placeText, unitOf } from '../common/format';
 import { Segmented, type SegmentedOption } from '../common/Segmented';
@@ -48,7 +49,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   const reason = (field: EditField) => readOnlyReason(field, task, r, mode) ?? undefined;
   const locked = (field: EditField) => reason(field) !== undefined;
   const edit = (field: EditField) => (value: string | number | string[]) => editTask(task.id, field, value);
-  const successors = plan.tasks.flatMap((t) => linksOf(t, hoursPerDayOf(plan.project.time)).flatMap((l) => (l.predId === task.id ? [{ task: t, type: l.type }] : [])));
+  const successors = successorsOf(r, hoursPerDayOf(plan.project.time)).map((l) => ({ id: l.predId, name: plan.tasks.find((t) => t.id === l.predId)?.name, type: l.type }));
   const { prev, next } = neighbours(plan.tasks, order, task.id);
   const go = (to: number) => {
     revealTask(to);
@@ -62,7 +63,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
     </Section>
   );
   const predecessors = (
-    <Section key="predecessors" title="Predecessors" locked={locked('predecessorsText')}>
+    <Section key="predecessors" title="Predecessors" locked={reason('predecessorsText')}>
       <PredecessorEditor key={task.id} task={task} tasks={plan.tasks} editable={!locked('predecessorsText')} />
     </Section>
   );
@@ -73,42 +74,46 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
   const startTime = hours && timeOf(hours, undefined, 'start');
   const finishTime = hours && timeOf(hours, undefined, 'finish');
   const planned = (
-    <Section key="planned" title="Planned" locked={locked('plannedDuration')}>
+    <Section key="planned" title="Planned" locked={reason('plannedDuration')}>
       <div className={hours ? 'drawer-row drawer-row-plan drawer-row-hours' : 'drawer-row drawer-row-plan'}>
         <DateField
           key={`start-${task.id}`}
           label="Start"
           value={at(r.plannedStart, r.plannedStartTime, 'start')}
-          onSave={edit('plannedStart')}
+          // Taken as shown (a made-up one, with Enter), a start in the afternoon stays there: its date alone is the morning (§8).
+          onSave={(date) => editTask(task.id, 'plannedStart', r.plannedStartPM && date === r.plannedStart ? { date, afternoon: true } : date)}
           readOnly={locked('plannedStart')}
           hint={reason('plannedStart')}
           linked={r.links.length > 0}
           half={r.plannedStartPM ? 'afternoon' : undefined}
           dateTime={startTime}
+          madeUp={isMadeUp(task, 'plannedStart')}
         />
-        <DaysField key={`duration-${task.id}`} label="Duration" value={r.plannedDuration} onSave={edit('plannedDuration')} readOnly={locked('plannedDuration')} hint={reason('plannedDuration')} hoursPerDay={hours?.hoursPerDay} />
+        <DaysField key={`duration-${task.id}`} label="Duration" value={r.plannedDuration} onSave={edit('plannedDuration')} readOnly={locked('plannedDuration')} hint={reason('plannedDuration')} hoursPerDay={hours?.hoursPerDay} madeUp={isMadeUp(task, 'plannedDuration')} />
         <DateField
           key={`finish-${task.id}`}
           label="Finish"
           value={at(r.plannedFinish, r.plannedFinishTime, 'finish')}
-          onSave={edit('plannedFinish')}
+          // Taken as shown (a made-up one, with Enter), a finish at midday stays there: its date alone is the end of that day (§8).
+          onSave={(date) => editTask(task.id, 'plannedFinish', r.plannedFinishMidday && date === r.plannedFinish ? { date, afternoon: false } : date)}
           readOnly={locked('plannedFinish')}
           hint={reason('plannedFinish')}
           linked={finishSetByLink(r)}
           required="Finish can't be blank — change the duration instead"
           half={r.plannedFinishMidday ? 'midday' : undefined}
           dateTime={finishTime}
+          madeUp={isMadeUp(task, 'plannedFinish')}
         />
       </div>
     </Section>
   );
   const progress = (
-    <Section key="progress" title="Progress" locked={locked('progress')}>
-      <ProgressField key={task.id} value={r.progress} onSave={edit('progress')} readOnly={locked('progress')} />
+    <Section key="progress" title="Progress" locked={reason('progress')}>
+      <ProgressField key={task.id} value={r.progress} onSave={edit('progress')} readOnly={locked('progress')} hint={reason('progress')} />
     </Section>
   );
   const actual = (
-    <Section key="actual" title="Actual" locked={locked('actualStart')}>
+    <Section key="actual" title="Actual" locked={reason('actualStart')}>
       <div className={hours ? 'drawer-row drawer-row-stack' : 'drawer-row'}>
         <DateField key={`start-${task.id}`} label="Start" value={at(r.actualStart, r.actualStartTime, 'start')} onSave={edit('actualStart')} readOnly={locked('actualStart')} hint={reason('actualStart')} dateTime={startTime} />
         <DateField key={`finish-${task.id}`} label="Finish" value={at(task.actualFinish, r.actualFinishTime, 'finish')} onSave={edit('actualFinish')} readOnly={locked('actualFinish')} hint={reason('actualFinish')} dateTime={finishTime} />
@@ -145,16 +150,16 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
       ) : (
         <ul className="succ-list">
           {successors.map((s) => (
-            <li key={s.task.id}>
+            <li key={s.id}>
               <button
                 type="button"
                 className="btn-link"
                 onClick={() => {
-                  revealTask(s.task.id);
-                  openDrawer(s.task.id);
+                  revealTask(s.id);
+                  openDrawer(s.id, { focus: true }); // this button goes: the drawer takes the focus
                 }}
               >
-                #{s.task.id} {s.task.name}
+                #{s.id} {s.name}
               </button>{' '}
               <span className="text-muted">({s.type})</span>
             </li>
@@ -174,7 +179,7 @@ export function TaskDrawer({ plan, result, suggestions, order }: { plan: Plan; r
       : [progress, actual, forecast, scope, assigned, planned, predecessors, ...rest];
 
   return (
-    <aside ref={aside} className="sheet drawer" aria-label={`Task ${task.id}`} tabIndex={-1}>
+    <aside ref={aside} className="sheet drawer" aria-label={`Task ${task.id}`} tabIndex={-1} onKeyDown={tabFromField}>
       <div className="drawer-head">
         <span className="drawer-id">#{task.id}</span>
         {task.isNewThisSession && <span className="new-tag">New</span>}
@@ -228,12 +233,13 @@ export function StepButtons({ prev, next, go }: { prev?: number; next?: number; 
   );
 }
 
-function Section({ title, locked, children }: { title: string; locked?: boolean; children: ReactNode }) {
+/** `locked`: why its values can't be changed here. */
+function Section({ title, locked, children }: { title: string; locked?: string; children: ReactNode }) {
   return (
     <section className="drawer-section">
       <h3>
         {title}
-        {locked && <Lock size={12} aria-label="Read-only in this mode" />}
+        {locked && <Lock size={12} aria-label={locked} />}
       </h3>
       {children}
     </section>

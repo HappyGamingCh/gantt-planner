@@ -4,7 +4,8 @@ import { computePlan } from '../../src/engine/compute';
 import type { Plan, TimeSettings } from '../../src/engine/types';
 import { parseTable } from '../../src/excel/clipboardText';
 import { dateOrder } from '../../src/excel/pastedDates';
-import { findHeading, guessColumns, readRows } from '../../src/excel/pastedTable';
+import { findHeading } from '../../src/excel/pastedHeadings';
+import { guessColumns, readRows } from '../../src/excel/pastedTable';
 import { sampleData } from '../../src/sample/sampleData';
 import { pasteContext } from '../../src/store/paste';
 import { addedCopies, addedRows } from '../../src/store/pasteTasks';
@@ -106,6 +107,19 @@ describe('whole tasks', () => {
     expect(state().copied).toMatchObject({ unit: 'Days', tasks: [{ id: 1, level: 1, tracked: false }, { id: 2, level: 2, tracked: true }, { id: 4, tracked: false }] });
   });
 
+  it('dates in the plan’s own columns keep their time', () => {
+    const at = (hour: number, day = 5) => new Date(Date.UTC(2026, 10, day, hour, 30));
+    load({ ...small(), tasks: small().tasks.map((t) => ({ ...t, extra: { From: t.id === 1 ? at(13) : new Date(Date.UTC(2026, 10, 6)), At: new Date(Date.UTC(1899, 11, 30, 7, 45)) } })) });
+    select(1, 2);
+    expect(copy(['id', 2]).split('\r\n').slice(1, 3).map((row) => row.split('\t').slice(-2))).toEqual([['2026-11-05 13:30', '07:45'], ['2026-11-06', '07:45']]);
+  });
+
+  it('a column of the user’s may have a word of every object for its heading', () => {
+    load({ ...small(), tasks: small().tasks.map((t) => ({ ...t, extra: t.id === 1 ? { constructor: 'ACME' } : {} })) });
+    select(1, 2);
+    expect(copy(['id', 2]).split('\r\n').slice(0, 3).map((row) => row.split('\t').at(-1))).toEqual(['constructor', 'ACME', '']);
+  });
+
   it('are copied on Task with several rows selected, and without an active cell', () => {
     select(2, 3);
     expect(copy(['task', 3])).toBe(copy(null));
@@ -118,6 +132,17 @@ describe('whole tasks', () => {
     load(small());
     select(1);
     expect(copy(['id', 1]).split('\t').slice(0, 3)).toEqual(['ID', 'Task', 'Assigned']);
+  });
+
+  it('have the Levels of the copy: a task whose major task stays behind is beside the others', () => {
+    const first = (columns: number) => copy(['id', 4]).trimEnd().split('\r\n').map((row) => row.split('\t').slice(0, columns));
+    select(2, 4);
+    expect(first(2)).toEqual([['ID', 'Task'], ['2', 'Replace seal'], ['4', 'Start up']]);
+    load({ ...plan(), tasks: [...plan().tasks, makeTask(5, { level: 2, name: 'Vent' }), makeTask(6, { level: 3, name: 'Drain' })] });
+    select(2, 5, 6, 4);
+    expect(first(3)).toEqual([['ID', 'Level', 'Task'], ['2', '1', 'Replace seal'], ['4', '1', 'Start up'], ['5', '2', 'Vent'], ['6', '3', 'Drain']]);
+    select(2, 5, 6);
+    expect(copy(['id', 6]).trimEnd().split('\r\n').map((row) => row.split('\t')[1])).toEqual(['Level', '1', '1', '2']);
   });
 
   it('a collapsed major task brings its tasks, under a search those that match', () => {

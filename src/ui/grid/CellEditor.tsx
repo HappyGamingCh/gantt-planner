@@ -1,15 +1,16 @@
 // In-cell editors (SPEC §7.7): Enter commits and moves down, Tab commits and moves right, Esc cancels; leaving the
 // cell commits. A value that can't be saved says why under the cell and keeps the editor open. Assigned and
 // Progress open as popovers next to the cell (CellPopovers.tsx).
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
 import { dayEnd, formatTime as clock } from '../../engine/hours';
 import type { EditValue } from '../../store/edit';
 import { predecessorProblem } from '../../store/predecessors';
+import { isMadeUp } from '../../store/rules';
 import { showToast, useStore } from '../../store/store';
 import { parseDuration } from '../common/numbers';
 import { AssignedEditor, ProgressEditor } from './CellPopovers';
-import { dateEditProblem } from './editing';
+import { CANT_BE_BLANK, dateEditProblem, isDigit, opensUp } from './editing';
 import { Floating, useFinish, type EditorProps } from './editorKit';
 
 export type { Move } from './editorKit';
@@ -48,13 +49,27 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
   const isFinish = column.key === 'finish' || column.key === 'actualFinish';
   const error = problem(badDate);
   const hint = error ?? days?.note;
+  // A value the app made up for a cell that is blank or unreadable in the file (§4.8, §5.11) looks the same once it is the
+  // user's: typing it makes it so, and Enter takes it as shown. (A date typed over itself sends no input event, and a
+  // letter typed on a date cell only opens the box.)
+  const typed = useRef(kind === 'date' ? isDigit(seed) : seed !== undefined);
+  const mine = (enter: boolean) => (enter || typed.current) && column.field !== undefined && isMadeUp(row.task, column.field);
   // null: can't be saved, the editor stays open (its hint says why); undefined: unchanged, nothing to save.
-  const parsed = (): EditValue | null => {
+  const parsed = (enter = false): EditValue | null => {
     const incomplete = halfTyped();
     setBadDate(incomplete);
     if (problem(incomplete)) return null;
-    if (days) return days.value === undefined || String(days.value) === initial ? undefined : days.value;
-    return value === initial ? undefined : value;
+    const blank = value !== initial && value.trim() === '' ? CANT_BE_BLANK[column.key] : undefined;
+    if (blank) {
+      if (!ended()) showToast(blank);
+      return undefined;
+    }
+    const unchanged = (days ? String(days.value) : value) === initial;
+    if (unchanged && !mine(enter)) return undefined;
+    // As shown: its date alone would be the start of that day, or its end (§8).
+    if (unchanged && column.key === 'start' && row.r.plannedStartPM) return { date: value, afternoon: true };
+    if (unchanged && column.key === 'finish' && row.r.plannedFinishMidday) return { date: value, afternoon: false };
+    return days ? days.value : value;
   };
   return (
     <>
@@ -79,11 +94,17 @@ function InputEditor({ column, row, seed, anchor, onCommit, onCancel }: EditorPr
           if (kind === 'number') e.target.select();
           else e.target.setSelectionRange(e.target.value.length, e.target.value.length);
         }}
+        onInput={() => {
+          typed.current = true;
+        }}
         onChange={(e) => {
           setValue(e.target.value);
           if (kind === 'date') recheck();
         }}
-        onKeyDown={(e) => keys(e, parsed)}
+        onKeyDown={(e) => {
+          if (kind === 'date' && isDigit(e.key)) typed.current = true;
+          keys(e, () => parsed(e.key === 'Enter' && !e.repeat)); // held down, Enter goes through the rows and takes nothing
+        }}
         onKeyUp={kind === 'date' ? recheck : undefined}
         onClick={kind === 'date' ? recheck : undefined}
         onBlur={() => {
@@ -108,15 +129,36 @@ function TextAreaEditor({ column, row, seed, onCommit, onCancel }: EditorProps) 
   const [value, setValue] = useState(seed ?? initial);
   const { finish, keys } = useFinish(onCommit, onCancel);
   const parsed = () => (value === initial ? undefined : value);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const lines = Math.min(6, value.split('\n').length);
+  // Without room under its cell it opens upwards, as the popovers do (the grid can't scroll further down than the Gantt).
+  useLayoutEffect(() => {
+    const el = box.current;
+    const cell = el?.parentElement?.getBoundingClientRect();
+    const pane = el?.closest('.pane-grid');
+    if (!el || !cell || !pane) return;
+    const { top } = pane.getBoundingClientRect();
+    el.classList.toggle('cell-textarea-up', opensUp(cell, el.offsetHeight, { top, bottom: top + pane.clientHeight }));
+  }, [lines]);
+  // The caret goes to the end, behind a typed character too (a textarea starts at 0), and only then the focus into the
+  // box: that is when the browser scrolls the text to the caret.
+  useLayoutEffect(() => {
+    const el = box.current;
+    el?.setSelectionRange(el.value.length, el.value.length);
+    el?.focus();
+  }, []);
   return (
     <textarea
+      ref={box}
       className="cell-input cell-textarea"
       aria-label={column.header('Plan')}
-      rows={Math.min(6, value.split('\n').length)}
+      rows={lines}
       wrap="off"
-      autoFocus
       value={value}
-      onFocus={(e) => (seed === undefined ? e.target.setSelectionRange(e.target.value.length, e.target.value.length) : undefined)}
+      onWheel={(e) => {
+        const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+        if (e.deltaY < 0 ? scrollTop > 0 : scrollTop + clientHeight < scrollHeight - 1) e.stopPropagation(); // its text scrolls, not the rows
+      }}
       onChange={(e) => setValue(e.target.value)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' || !(e.altKey || e.shiftKey)) return keys(e, parsed);
@@ -131,8 +173,10 @@ function TextAreaEditor({ column, row, seed, onCommit, onCancel }: EditorProps) 
 }
 
 function PredecessorsEditor({ column, row, seed, anchor, tasks, onCommit, onCancel }: EditorProps) {
-  const [value, setValue] = useState(seed ?? column.editValue?.(row) ?? '');
+  const initial = column.editValue?.(row) ?? '';
+  const [value, setValue] = useState(seed ?? initial);
   const { finish, keys } = useFinish(onCommit, onCancel);
+  const parsed = () => (value === initial ? undefined : value); // left as the cell shows them, the file's own spelling stays (§8)
   const hintId = useId();
   const result = useStore((s) => s.result);
   const summaries = useMemo(() => result?.tasks.filter((r) => r.summary).map((r) => r.id) ?? [], [result]);
@@ -148,8 +192,8 @@ function PredecessorsEditor({ column, row, seed, anchor, tasks, onCommit, onCanc
         value={value}
         onFocus={(e) => (seed === undefined ? e.target.setSelectionRange(e.target.value.length, e.target.value.length) : undefined)}
         onChange={(e) => setValue(e.target.value)}
-        onKeyDown={(e) => keys(e, () => value)}
-        onBlur={() => finish(value)}
+        onKeyDown={(e) => keys(e, parsed)}
+        onBlur={() => finish(parsed())}
       />
       {problem && (
         <Floating anchor={anchor} id={hintId} className="cell-hint" role="alert">

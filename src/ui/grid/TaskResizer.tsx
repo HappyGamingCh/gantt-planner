@@ -20,6 +20,7 @@ export function TaskResizer({ width, resize }: { width: number; resize: ResizeTa
     if (width > 0) begin(handle).to(width);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return; // Alt+Shift+→ indents (§7.12)
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault(); // the grid doesn't scroll as well
       const { from, to } = begin(e.currentTarget);

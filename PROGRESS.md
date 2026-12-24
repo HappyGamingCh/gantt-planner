@@ -397,7 +397,55 @@ Full code audit after M5: 14 area finders (engine, Excel read/write, store, file
 ### Owner checks still open
 - Try an hours plan on a copy of a real one: Settings › Hours, a few tasks with times, Track mode with a status time, the report, Save, and the file in Excel.
 
-## Next, waiting for the owner (2026-12-18)
+## Copy and paste, and a wider Task column · done 2026-12-23 (owner request)
+
+### Acceptance
+- [x] SPEC first: §7.3, §7.6, §7.7, §7.10–§7.13, new §7.15, §8, §11, §12, §15, §16, §17 (13 decisions)
+- [x] Ctrl+C and Ctrl+V on cells: the active cell, or that column of the selected rows; one value fills every selected row, a column copied in Excel goes down from the active cell; blanks, locked cells and unreadable values keep their row and are named in the toast; nothing is pasted when the first value can't be read; one undo step and one toast with Undo per paste; the keys also work in date boxes (the browsers do nothing with them there)
+- [x] Activities copied in Excel become new tasks through the Paste tasks dialog: headings in English and Thai, titles above them, two heading rows, tables without headings, outline numbers, rows with only a name as major tasks, dates in every usual form (Thai months, Buddhist years, day or month first), durations with units, links by their No. column; the dialog shows the dates the plan will calculate and says what differs, can't be read or is left out; Enter adds
+- [x] Tasks copied in the plan (click the ID; several rows, a collapsed major task) are pasted without a dialog, with new IDs, their links to each other and their planned dates, without progress and actual dates; Track mode moves them past the status date; Ctrl+X copies and says how to move tasks
+- [x] The right edge of the Task heading widens that column only (drag, ←/→, double-click or Enter to fit the longest name): the grid pane grows with it, both modes share the width, it is remembered, and a small window keeps the other columns and the Gantt in view
+- [x] A paste never changes the Level or major task of a row already in the plan (every small outline tried), and never a task it isn't about
+- [x] `file://` in headless Chrome and Edge: 40 checks of copy and paste, 20 of the column width, 23 of the shortcuts and dialogs around them, no console errors, no network requests; the numbers of the tests are in the next section
+
+### Owner checks still open
+- Ctrl+C in the real programs (Excel, MS Project, a mail) and Ctrl+V in the app: the tests used the browsers' own clipboard.
+- Print Gantt keeps its own Task width, whatever the width on screen. Say so if it should follow the screen.
+
+## All code read again · done 2026-12-24 (owner request: "check all the code again")
+
+Three rounds. Every finding was tried again by a second person who set out to refute it and corrected its repair; the repairs have tests that fail on the old code, but for a few that only the eye can judge.
+1. Ten readers, one area each (engine, Excel, store, reading a copied table, pasting, grid, drawer, header and dialogs, Gantt, report): about 300 defects, 47 of them serious.
+2. On the repaired code: every old finding tried again, and calculation, store, pasting, reading and saving read anew: about 115 more, 11 serious, a good part of them repairs that held only in the case they were made for.
+3. The merged app used as a planner would (mouse, then keyboard only; both modes; days and hours; three window sizes; print), and the newest repairs read by a stranger: 55 more, 5 serious.
+
+### Acceptance
+- [x] Every confirmed defect repaired, or left with its reason (below)
+- [x] SPEC changed with it (§2–§11, §15, §16) and the decisions logged in §17 (2026-12-23 and 2026-12-24); the Excel schema is the same: no sheet, header or alias changed
+- [x] `npm run typecheck` clean; `npm test` 104 files, 1807 tests (also with `TZ=UTC CI=1` and in a time zone west of Greenwich), coverage 99.34 % statements / 95.48 % branches; build 1.92 MB, one file
+- [x] `file://` in headless Chrome and Edge: all checks of this and the earlier rounds (FF links, Scope, hours, copy and paste, column width), 130 a browser; no console errors, no network requests
+- [x] Excel 365: 690 workbooks (made by Excel and openpyxl, or imitating what other programs write; 370 of them put together at random: tables, queries, pivot tables, charts, slicers, notes, threads, controls, pictures, names, conditional formats, Strict files …), saved unchanged and after adding, deleting, reordering and grouping tasks, 2,250 files: every one opens without a repair, and what Excel shows around the plan is as before
+- [x] The owner's two plans (copies): dates, floats, progress, KPIs, S-curve and problems the same as in the version in use
+- [x] As fast as before: an edit with 200 tasks takes 27 ms to the next picture (29 before), scrolling 60 pictures a second
+
+### Main fixes (data safety first)
+- **Save** puts only the plan's own sheets into a copy of the opened file and leaves everything else as it was. Before, workbooks with conditional formats, links to other files, whole-column print areas, queries, slicers and more came out damaged or without them. Text typed in the ID column (headings, tags) is a task now, not deleted; formulas that Excel hasn't calculated yet are named and kept.
+- **Typing**: a date typed in one go (`05012027`) is that date also where Windows writes the month by its name (it became 5 Dec 26 without a word); a look at Excel in the middle of an edit saves nothing half typed; typing over a date or a remark no longer loses or moves the first letter; Ctrl+Z in a box takes back only what was typed there.
+- **Edits**: dragging a row under a plain task no longer turns that into a major task; the first edit moves only what it should; a new holiday or Project start leaves a locked baseline alone; undo of a unit change is saved as what it shows.
+- **Hours plans**: midnight, breaks and work outside the working hours, milestones as one moment, S-curve and weekly figures by the hour.
+- **Track mode**: major tasks show the actual finish of their tasks; a stored finish without a start is kept and the start counted back from it.
+- **Screens**: held keys and double clicks act once and only on what they were meant for; the keyboard never drops to the page; report and Print Gantt by the day the window shows.
+
+### Left on purpose
+- A text typed over a bad Actual date or Progress and cleared again brings the file's text back (§17, 2026-10-30). A bad Planned Finish stays listed until a Save.
+- Work finished on a day off counts as the next working day's end in a days plan; a milestone linked `1SS+2` sits at the day's end; a baseline time outside changed working hours is recalculated, with a Change.
+- A finger scrolls the rows only on the chart. A total or a tag as the very last row of a list may need a look after Save.
+
+### Questions for the owner
+- Actual finish at 0:00 in a pasted list for a round-the-clock plan: read as the end of that day. Right?
+- When something stands right of the task list (a legend, a bar chart made of cells), Save gives empty headings between the list and the planner's columns a name ("Column J"), so that sorting in Excel keeps each task whole. All right?
+
+## Next, waiting for the owner (2026-12-24)
 - ~~Duration in hours: `docs/proposal-hours.md`.~~ Agreed 2026-12-18; built above.
 - ~~Cancelled tasks: `docs/proposal-cancel.md`.~~ Agreed with changes 2026-12-18; built above.
-- Nothing else is waiting.
+- The two questions at the end of “All code read again” and the owner checks of the last sections. Nothing else is waiting.

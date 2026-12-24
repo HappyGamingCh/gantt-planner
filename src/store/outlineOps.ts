@@ -20,6 +20,12 @@ export function blockEnd(levels: readonly number[], i: number): number {
 /** Whether row `i` is a major task. */
 export const isSummaryAt = (levels: readonly number[], i: number): boolean => (levels[i + 1] ?? 0) > levels[i]!;
 
+/** The tasks that aren't major tasks (§5.12). */
+export function leafTasks(tasks: readonly Task[]): Task[] {
+  const levels = levelsOf(tasks);
+  return tasks.filter((_, i) => !isSummaryAt(levels, i));
+}
+
 /** The tasks with these Levels set: the app now owns them, so text Excel had in a Level cell goes (§4.8). */
 export function withLevels(tasks: readonly Task[], levels: readonly number[]): Task[] {
   return tasks.map((task, i) => {
@@ -67,12 +73,20 @@ export function indent(tasks: readonly Task[], ids: readonly number[]): OutlineE
   return { tasks: withLevels(tasks, levels), madeSummaries };
 }
 
-/** §8 Outdent: each chosen row below Level 1 (with its tasks) one Level up; following siblings become its tasks. */
+/** Whether only the last Level keeps a chosen row from going deeper: the row above would let it. */
+export function atMaxLevel(tasks: readonly Task[], ids: readonly number[]): boolean {
+  const levels = levelsOf(tasks);
+  return roots(levels, indexesOf(tasks, ids)).some((i) => i > 0 && levels[i]! <= levels[i - 1]!);
+}
+
+/**
+ * §8 Outdent: each chosen row below Level 1 (with its tasks) one Level up; following siblings become its tasks. A major
+ * task at Level 1 stays, and the tasks chosen with it go up.
+ */
 export function outdent(tasks: readonly Task[], ids: readonly number[]): Task[] | null {
   const levels = levelsOf(tasks);
   let changed = false;
-  for (const i of roots(levels, indexesOf(tasks, ids))) {
-    if (levels[i] === 1) continue;
+  for (const i of roots(levels, indexesOf(tasks, ids).filter((k) => levels[k]! > 1))) {
     const end = blockEnd(levels, i);
     for (let k = i; k < end; k++) levels[k]!--;
     changed = true;
@@ -81,8 +95,8 @@ export function outdent(tasks: readonly Task[], ids: readonly number[]): Task[] 
 }
 
 /**
- * §8 Group: `header` (a new major task) goes above the first chosen row at the chosen rows' shallowest Level, and the
- * chosen rows (each with its tasks) move under it in their order, one Level deeper.
+ * §8 Group: `header` (a new major task) goes in at the chosen rows' shallowest Level, and the chosen rows (each with its
+ * tasks) move under it in their order, one Level deeper. Every other row keeps its major task.
  */
 export function group(tasks: readonly Task[], ids: readonly number[], header: Task): Task[] | null {
   const levels = levelsOf(tasks);
@@ -97,11 +111,19 @@ export function group(tasks: readonly Task[], ids: readonly number[], header: Ta
   }
   if (moved.some((m) => m.level > MAX_LEVEL)) return null;
   const inside = (k: number) => blocks.some((b) => k >= b.start && k < b.end);
+  // Above the first chosen row; when that row is deeper than the group, below the major task it leaves, which keeps its
+  // other tasks.
+  let at = blocks[0]!.start;
+  if (levels[at]! > top) {
+    while (levels[at]! > top) at--;
+    at = blockEnd(levels, at);
+  }
   const out: { task: Task; level: number }[] = [];
   tasks.forEach((task, k) => {
-    if (k === blocks[0]!.start) out.push({ task: header, level: top }, ...moved);
+    if (k === at) out.push({ task: header, level: top }, ...moved);
     if (!inside(k)) out.push({ task, level: levels[k]! });
   });
+  if (at === tasks.length) out.push({ task: header, level: top }, ...moved);
   const next = out.map((o) => o.level);
   return validLevels(next) ? withLevels(out.map((o) => o.task), next) : null;
 }
@@ -130,13 +152,15 @@ export function withTheirTasks(tasks: readonly Task[], ids: readonly number[]): 
 
 /**
  * §8 Move up/down with major tasks: each chosen row (with its tasks) swaps with the neighbouring block of the same
- * major task. Null when none can move (the first or last of its group).
+ * major task, past blocks with no `shown` row (the search and filters hide them, §7.6). Null when none can move (the
+ * first or last of its group).
  */
-export function moveAmongSiblings(tasks: readonly Task[], ids: readonly number[], direction: -1 | 1): Task[] | null {
+export function moveAmongSiblings(tasks: readonly Task[], ids: readonly number[], direction: -1 | 1, shown?: ReadonlySet<number>): Task[] | null {
   let list = [...tasks];
   let levels = levelsOf(list);
   let changed = false;
   const order = roots(levels, indexesOf(list, ids)).map((i) => list[i]!.id);
+  const hidden = (k: number) => shown !== undefined && !list.slice(k, blockEnd(levels, k)).some((t) => shown.has(t.id));
   for (const id of direction < 0 ? order : order.reverse()) {
     const i = list.findIndex((t) => t.id === id);
     const end = blockEnd(levels, i);
@@ -145,12 +169,14 @@ export function moveAmongSiblings(tasks: readonly Task[], ids: readonly number[]
     let c: number;
     if (direction < 0) {
       let k = i - 1;
-      while (k >= 0 && levels[k]! > levels[i]!) k--;
+      while (k >= 0 && (levels[k]! > levels[i]! || (levels[k] === levels[i] && hidden(k)))) k--;
       if (k < 0 || levels[k] !== levels[i] || ids.includes(list[k]!.id)) continue; // no sibling above (or it moves too)
       [a, b, c] = [k, i, end];
     } else {
-      if (end >= list.length || levels[end] !== levels[i] || ids.includes(list[end]!.id)) continue;
-      [a, b, c] = [i, end, blockEnd(levels, end)];
+      let next = end;
+      while (next < list.length && levels[next] === levels[i] && hidden(next)) next = blockEnd(levels, next);
+      if (next >= list.length || levels[next] !== levels[i] || ids.includes(list[next]!.id)) continue;
+      [a, b, c] = [i, end, blockEnd(levels, next)];
     }
     list = [...list.slice(0, a), ...list.slice(b, c), ...list.slice(a, b), ...list.slice(c)];
     levels = [...levels.slice(0, a), ...levels.slice(b, c), ...levels.slice(a, b), ...levels.slice(c)];
@@ -161,15 +187,16 @@ export function moveAmongSiblings(tasks: readonly Task[], ids: readonly number[]
 
 /**
  * §7.7 Drag: the Levels a block can take at a drop place, between the rows shown above and below it there (the block
- * itself left out). `above` collapsed: the block goes after its tasks, beside it. Null when nothing fits.
+ * itself left out). Only an expanded major task takes it as a task of its own: a plain task above stays one, and a
+ * collapsed one has the block go after its tasks, beside it. Null when nothing fits.
  */
 export function dropLevels(
-  above: { level: number; collapsed: boolean } | undefined,
+  above: { level: number; summary: boolean; collapsed: boolean } | undefined,
   below: { level: number } | undefined,
   blockDepth: number,
 ): { min: number; max: number } | null {
   const min = below?.level ?? 1;
-  let max = above ? (above.collapsed ? above.level : above.level + 1) : 1;
+  let max = above ? (above.summary && !above.collapsed ? above.level + 1 : above.level) : 1;
   max = Math.min(max, MAX_LEVEL - blockDepth);
   return min <= max ? { min, max } : null;
 }

@@ -69,6 +69,17 @@ describe('Renumber and its undo keep the view on the same tasks — SPEC §7.11,
     expect(task(4)).toMatchObject({ name: 'T4', remarks: 'checked' }); // the task the drawer shows, not T3
   });
 
+  it('keeps the same major tasks collapsed, also after undo', () => {
+    load(plan(makeTask(5, { level: 1 }), makeTask(6, { level: 2 }), makeTask(1, { level: 1 }), makeTask(2, { level: 2 })));
+    useStore.setState({ collapsed: [5] });
+    renumber();
+    expect(state().collapsed).toEqual([1]);
+    undo();
+    expect(state().collapsed).toEqual([5]);
+    redo();
+    expect(state().collapsed).toEqual([1]);
+  });
+
   it('a deleted task’s Changes row and pin never point at the task that gets its number', () => {
     load(plan(...[1, 2, 3, 4, 5, 6].map((id) => makeTask(id, { name: `T${id}` }))));
     useStore.setState({ changes: [{ ...change, taskId: 5 }, { ...change, taskId: 6 }] });

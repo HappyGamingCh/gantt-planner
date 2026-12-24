@@ -30,7 +30,7 @@ const ids = (list: { task: { id: number } }[]) => list.map((row) => row.task.id)
 
 describe('report data — SPEC §9.3', () => {
   it('key messages carry the KPI strip numbers', () => {
-    expect(keyMessages(result, rows, SAMPLE_STATUS_DATE, 14)).toEqual([
+    expect(keyMessages(result, rows, sampleData, 14)).toEqual([
       'Overall progress is 37% against a plan of 40% (−3.5 pts, Slightly behind).',
       'Forecast finish is 17 Oct 2026, 2 working days after the planned finish.',
       '3 tasks are late; the largest delay is #7 Calibrate instruments and inspection valves (+2d).',
@@ -38,13 +38,13 @@ describe('report data — SPEC §9.3', () => {
       // (30 Sep, 14 Oct]: #8, 9, 12, 13, 14, 17, 19, 21, 22, 23 start; those and #11, 16, 18 finish.
       'Next 14 days: 10 tasks start and 13 tasks finish.',
     ]);
-    expect(keyMessages(result, rows, SAMPLE_STATUS_DATE, DEFAULT_REPORT.lookAheadDays).at(-1)).toBe('Next 7 days: 7 tasks start and 10 tasks finish.');
+    expect(keyMessages(result, rows, sampleData, DEFAULT_REPORT.lookAheadDays).at(-1)).toBe('Next 7 days: 7 tasks start and 10 tasks finish.');
   });
 
   it('a finished project: "Finished on …" and no look-ahead message', () => {
     const done = finishedPlan();
     const doneResult = computePlan(done);
-    const messages = keyMessages(doneResult, rowsOf(done, doneResult), done.project.statusDate, 7);
+    const messages = keyMessages(doneResult, rowsOf(done, doneResult), done, 7);
     expect(messages[1]).toBe('Finished on 15 Oct 2026, on the planned finish date.');
     expect(messages).toHaveLength(4);
     expect(messages.some((m) => m.startsWith('Next'))).toBe(false);
@@ -69,14 +69,14 @@ describe('report data — SPEC §9.3', () => {
   });
 
   it('look-ahead: tasks in progress plus those starting or finishing in the window of N days', () => {
-    const week = lookAhead(rows, SAMPLE_STATUS_DATE, 7);
+    const week = lookAhead(rows, sampleData, 7);
     expect(ids(week)).toContain(7); // in progress
     expect(ids(week)).toContain(8); // starts 1 Oct
     expect(ids(week)).not.toContain(2); // completed
     expect(ids(week)).toContain(20); // a milestone: listed too
     expect(ids(week)).not.toContain(21); // after (30 Sep, 7 Oct]
-    expect(ids(lookAhead(rows, SAMPLE_STATUS_DATE, 3))).toEqual([7, 11, 16, 18, 8, 14, 9, 17, 12]);
-    expect(ids(lookAhead(rows, SAMPLE_STATUS_DATE, 14))).not.toContain(25); // 17 Oct, after the 14-day window
+    expect(ids(lookAhead(rows, sampleData, 3))).toEqual([7, 11, 16, 18, 8, 14, 9, 17, 12]);
+    expect(ids(lookAhead(rows, sampleData, 14))).not.toContain(25); // 17 Oct, after the 14-day window
     expect(week.map((row) => row.r.forecastStart)).toEqual([...week.map((row) => row.r.forecastStart)].sort());
   });
 

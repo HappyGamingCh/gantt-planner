@@ -62,7 +62,7 @@ export function select(id: number, how: 'only' | 'toggle' | 'range' = 'only', or
 }
 
 /** An open drawer follows a plain selection (§7.9), so an edit never lands on a task the user has left. */
-function drawerFollows(id: number): Partial<State> {
+export function drawerFollows(id: number): Partial<State> {
   return get().drawerId !== null ? { drawerId: id } : {};
 }
 
@@ -206,7 +206,7 @@ export function setCopied(copied: Copied | null): void {
 
 let toastId = 0;
 
-/** Bottom-centre message (§7.11); the host hides it after 4 s. */
+/** Bottom-centre message (§7.11); the host hides it after a few seconds. */
 export function showToast(message: string, action?: Toast['action']): void {
   set({ toast: { id: ++toastId, message, action } });
 }

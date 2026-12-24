@@ -8,7 +8,8 @@ import type { Link, LinkType, Task } from '../../engine/types';
 import { editTask } from '../../store/edit';
 import { textOf, wouldCycle } from '../../store/predecessors';
 import { showToast, useStore } from '../../store/store';
-import { parseLag, pickerMatches, pickerStart, pickerStep } from './logic';
+import { leaveToSheet } from '../common/focus';
+import { lagText, parseLag, pickerMatches, pickerStart, pickerStep } from './logic';
 
 export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks: readonly Task[]; editable: boolean }) {
   // An hours plan's lags are hours (a lag typed in days shows as its hours, §5.14).
@@ -19,9 +20,15 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
   const names = new Map(tasks.map((t) => [t.id, t.name]));
   const save = (next: ParsedToken[]) => editTask(task.id, 'predecessorsText', textOf(next));
   const replace = (i: number, token: ParsedToken) => save(tokens.map((t, j) => (j === i ? token : t)));
+  const root = useRef<HTMLDivElement>(null);
+  /** The × goes with its link, so what adds one takes the focus (as in the assignee editor). */
+  const remove = (i: number) => {
+    save(tokens.filter((_, j) => j !== i));
+    root.current?.querySelector<HTMLElement>('.add-link, .picker input')?.focus({ preventScroll: true });
+  };
 
   return (
-    <div className="pred-editor">
+    <div className="pred-editor" ref={root}>
       {tokens.length === 0 && <p className="drawer-empty">No predecessors — the task starts on its own date.</p>}
       <ul className="pred-list">
         {/* Keyed by the token, so removing a link doesn't hand its row (and lag draft) to the next one. */}
@@ -37,6 +44,7 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
                     aria-label="Link type"
                     title={`FS: starts after #${token.link.predId} finishes · SS: can start once #${token.link.predId} starts · FF: finishes once #${token.link.predId} finishes`}
                     value={token.link.type}
+                    onKeyDown={(e) => e.key === 'Escape' && leaveToSheet(e.currentTarget)}
                     onChange={(e) => replace(i, { ...token, link: { ...token.link!, type: e.target.value as LinkType } })}
                   >
                     <option value="FS">FS</option>
@@ -44,7 +52,7 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
                     <option value="FF">FF</option>
                   </select>
                   <LagInput lag={lagOf(token.link)} unit={unit} hoursPerDay={hoursPerDay} onChange={(lag) => replace(i, { ...token, link: { predId: token.link!.predId, type: token.link!.type, lag } })} />
-                  <button type="button" className="icon-button" aria-label={`Remove link to ${token.link.predId}`} onClick={() => save(tokens.filter((_, j) => j !== i))}>
+                  <button type="button" className="icon-button" aria-label={`Remove link to ${token.link.predId}`} onClick={() => remove(i)}>
                     <X size={14} aria-hidden="true" />
                   </button>
                 </>
@@ -58,7 +66,7 @@ export function PredecessorEditor({ task, tasks, editable }: { task: Task; tasks
             <li key={`R${token.raw}-${i}`} className="pred-invalid">
               <span>“{token.raw}” {token.error === 'unsupported' ? '— SF links are not supported yet' : 'is not valid notation'}</span>
               {editable && (
-                <button type="button" className="icon-button" aria-label={`Remove “${token.raw}”`} onClick={() => save(tokens.filter((_, j) => j !== i))}>
+                <button type="button" className="icon-button" aria-label={`Remove “${token.raw}”`} onClick={() => remove(i)}>
                   <X size={14} aria-hidden="true" />
                 </button>
               )}
@@ -97,13 +105,13 @@ function LagInput({ lag, unit, hoursPerDay, onChange }: { lag: number; unit: 'd'
         inputMode="decimal"
         maxLength={7}
         value={draft ?? String(lag)}
-        onChange={(e) => setDraft(e.target.value.replace(/[^\d.,-]/g, ''))}
+        onChange={(e) => setDraft(lagText(e.target.value))}
         onBlur={save}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Enter') leaveToSheet(e.currentTarget);
           if (e.key === 'Escape') {
             cancelled.current = true;
-            e.currentTarget.blur();
+            leaveToSheet(e.currentTarget);
           }
         }}
       />
@@ -114,23 +122,26 @@ function LagInput({ lag, unit, hoursPerDay, onChange }: { lag: number; unit: 'd'
 
 /**
  * Searchable task picker (a combobox): type an ID ("12" or "#12") or part of a name, ↑/↓ move the highlight, Enter
- * picks it, Esc or a click outside closes it.
+ * picks it, Esc or a click outside closes it. After a pick or Esc "Add predecessor" has the focus again.
  */
 function Picker({ task, tasks, taken, onPick }: { task: Task; tasks: readonly Task[]; taken: Set<number>; onPick: (id: number) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState<number | null>(null); // null: the default row for this query
+  const [refocus, setRefocus] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const close = () => {
+  const close = (toButton: boolean) => {
     setOpen(false);
+    setRefocus(toButton);
     setQuery('');
     setActive(null);
   };
   useEffect(() => {
     if (!open) return;
+    root.current?.scrollIntoView({ block: 'nearest' }); // its list would open below the window's edge on a laptop
     const onPointer = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) close();
+      if (!root.current?.contains(e.target as Node)) close(false);
     };
     document.addEventListener('pointerdown', onPointer);
     return () => document.removeEventListener('pointerdown', onPointer);
@@ -153,14 +164,14 @@ function Picker({ task, tasks, taken, onPick }: { task: Task; tasks: readonly Ta
 
   if (!open) {
     return (
-      <button type="button" className="btn-link add-link" onClick={() => setOpen(true)}>
+      <button type="button" className="btn-link add-link" autoFocus={refocus} onClick={() => setOpen(true)}>
         <Plus size={14} aria-hidden="true" /> Add predecessor
       </button>
     );
   }
   const pick = (id: number) => {
     onPick(id);
-    close();
+    close(true);
   };
   return (
     <div className="picker" ref={root}>
@@ -187,7 +198,7 @@ function Picker({ task, tasks, taken, onPick }: { task: Task; tasks: readonly Ta
             if (at >= 0 && enabled[at]) pick(matches[at]!.id); // an exact ID that can't be linked picks nothing
           } else if (e.key === 'Escape') {
             e.stopPropagation();
-            close();
+            close(true);
           }
         }}
       />

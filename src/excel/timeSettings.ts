@@ -2,14 +2,13 @@
 // A file without Duration Unit is a days plan and gets none of them; once a plan has a unit they are all written.
 import { formatTime, hoursProblem, parseTime } from '../engine/hours';
 import type { TimeSettings } from '../engine/types';
-import { cellText, plainValue, timeOf } from './cells';
+import { cellText, isTimeOnly, plainValue, timeOf } from './cells';
 import type { CellValue } from './exceljs';
 
 export const HOURS_FIELDS = ['Duration Unit', 'Hours per Day', 'Work Starts', 'Break'] as const;
 export type HoursField = (typeof HOURS_FIELDS)[number];
-
-/** Defaults (§4.2): 8 hours from 08:00, or from 00:00 when the day has 24. */
-export const defaultWorkStart = (hoursPerDay: number): number => (hoursPerDay === 24 ? 0 : 8 * 60);
+/** Where `Project.timeText` has the text of each. */
+export const TIME_TEXT_KEY = { 'Duration Unit': 'unit', 'Hours per Day': 'hoursPerDay', 'Work Starts': 'workStart', Break: 'break' } as const;
 
 const UNIT_WORDS: Readonly<Record<string, TimeSettings['unit']>> = {
   days: 'Days',
@@ -36,7 +35,8 @@ export function readTimeSettings(value: (field: HoursField) => CellValue | undef
   const bad: ReadTime['bad'] = [];
   const unitText = cellText(value('Duration Unit') ?? null).trim();
   if (unitText === '') return { bad };
-  let unit = UNIT_WORDS[unitText.toLowerCase()];
+  const word = unitText.toLowerCase();
+  let unit = Object.hasOwn(UNIT_WORDS, word) ? UNIT_WORDS[word] : undefined; // `constructor` is a word of every object
   if (!unit) {
     bad.push({ field: 'Duration Unit', text: unitText, fallback: 'Days' });
     unit = 'Days';
@@ -54,12 +54,14 @@ export function readTimeSettings(value: (field: HoursField) => CellValue | undef
 
   const startCell = value('Work Starts') ?? null;
   const startText = cellText(startCell).trim();
-  let workStart = defaultWorkStart(hoursPerDay);
+  const latest = 24 * 60 - 60 * hoursPerDay; // the day ends by midnight
+  let workStart = Math.min(8 * 60, latest);
   if (startText !== '') {
     const v = plainValue(startCell);
-    const minutes = v instanceof Date || typeof v === 'number' ? (timeOf(v) ?? 0) : parseTime(startText);
-    if (minutes !== undefined) workStart = minutes;
-    else bad.push({ field: 'Work Starts', text: startText, fallback: formatTime(workStart) });
+    // A plain 8 isn't 08:00: Excel stores a time as a number below 1.
+    const minutes = v instanceof Date || typeof v === 'number' ? (isTimeOnly(v) ? (timeOf(v) ?? 0) : undefined) : parseTime(startText);
+    if (minutes !== undefined) workStart = Math.min(minutes, latest);
+    if (minutes === undefined || minutes > latest) bad.push({ field: 'Work Starts', text: startText, fallback: formatTime(workStart) });
   }
 
   const time: TimeSettings = { unit, hoursPerDay, workStart };
@@ -73,12 +75,17 @@ export function readTimeSettings(value: (field: HoursField) => CellValue | undef
       time.breakEnd = to;
     } else bad.push({ field: 'Break', text: breakText, fallback: 'no break' });
   }
-  if (hoursProblem(time) !== null) {
-    // A day that would run past midnight: it starts early enough to end by then.
-    bad.push({ field: 'Work Starts', text: startText || formatTime(time.workStart), fallback: formatTime(24 * 60 - 60 * hoursPerDay) });
-    time.workStart = 24 * 60 - 60 * hoursPerDay;
-  }
   return { time, bad };
+}
+
+/**
+ * Whether a cell gives an hours field the value it has in `t`, beside the other three of `t`: in the app's words or others
+ * (`ชั่วโมง`, 12.00 - 13.00), or blank as the default. `bad`: its text can't be read, and the value is what is used for it.
+ */
+export function givesHours(field: HoursField, value: CellValue, t: TimeSettings): { same: boolean; bad: boolean } {
+  const written = writtenTimeValues(t);
+  const { time, bad } = readTimeSettings((f) => (f === field ? value : written[f]));
+  return { same: time !== undefined && writtenTimeValues(time)[field] === written[field], bad: bad.some((b) => b.field === field) };
 }
 
 /** The value written in each hours field (§4.8): the unit, a whole number, a time of day, a range of times. */

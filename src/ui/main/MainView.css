@@ -35,6 +35,7 @@
 
 .workspace {
   position: relative;
+  overflow: clip; /* the drawer and the Issues panel slide in from beyond its edge: no page scrollbars meanwhile */
   flex: 1;
   min-height: 0;
   display: flex;
@@ -45,7 +46,13 @@
   min-height: 0;
 }
 
-/* Both panes always show a horizontal scrollbar, so their visible heights match while scrolling. */
+/* Both panes always show a horizontal scrollbar, so their visible heights match while scrolling. A sideways swipe at their
+   end stays theirs: the browser would go back a page, or forward to the report. */
+.pane-grid,
+.pane-gantt {
+  overscroll-behavior-x: contain;
+}
+
 .pane-grid {
   flex: none;
   overflow-x: scroll;

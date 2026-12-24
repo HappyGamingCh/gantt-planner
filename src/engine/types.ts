@@ -29,8 +29,10 @@ export interface Task {
   remarks: string;
   isNewThisSession?: boolean;
   extra: Record<string, unknown>; // unknown Excel columns (opaque to the engine)
-  /** Fields whose cell text couldn't be read at load: Save writes that text back until the user sets the field (§4.8). */
+  /** Fields whose cell has text that couldn't be read, or a formula without a result (§4.7): Save keeps it until the user sets the field (§4.8). */
   unparsed?: readonly ('plannedStart' | 'plannedDuration' | 'level' | 'scope')[];
+  /** The app made up the Planned Duration (the cell was blank or unreadable): W_NO_DURATION stays until the user sets one. */
+  durationMadeUp?: boolean;
   /** Outline depth 1–8 (§5.12); undefined = blank (a file without the Level column: every row is Level 1). */
   level?: number;
   /** Against the agreed plan (§5.13): work added later, or planned work that won't be done; undefined = original plan. */
@@ -95,6 +97,8 @@ export interface Plan {
   project: Project;
   tasks: Task[];
   resources: Resource[];
+  /** The Resources sheet couldn't be read (§4.4): nobody knows whom it lists, `resources` is empty and Save adds no names. */
+  resourcesUnread?: boolean;
   holidays: Holiday[];
 }
 
@@ -149,8 +153,8 @@ export interface TaskResult {
 }
 
 export type QuickFix =
-  | { kind: 'setActualStart'; taskId: number; value: ISODate }
-  | { kind: 'setActualFinish'; taskId: number; value: ISODate; actualStart?: ISODate } // actualStart: also fill a blank Actual Start
+  | { kind: 'setActualStart'; taskId: number; value: ISODate; time?: number }
+  | { kind: 'setActualFinish'; taskId: number; value: ISODate; time?: number; actualStart?: ISODate; actualStartTime?: number } // actualStart: also fill a blank Actual Start
   | { kind: 'removeLink'; taskId: number; predId: number };
 
 export type IssueCode =
@@ -174,24 +178,23 @@ export type IssueCode =
   | 'W_BAD_DATE'
   | 'W_BAD_NUMBER'
   | 'W_BAD_HOLIDAY'
-  | 'W_UNSUPPORTED_CONTENT'
-  | 'W_EXCEL_TABLES'
   | 'W_MERGED_CELLS'
   | 'W_EXCEL_FILTER'
   | 'W_PRED_NOT_TEXT'
   | 'W_PROGRESS_CLAMPED'
   | 'W_FORMULA'
+  | 'W_FORMULA_NO_RESULT'
   | 'W_UNTITLED'
   | 'W_NEW_RESOURCE'
   | 'W_NO_TASKS_SHEET'
   | 'E_NO_TASK_HEADER'
   | 'W_COLUMNS_NOT_FOUND'
+  | 'W_TABLE_PARTED'
   | 'W_HOLIDAYS_NO_HEADER'
   | 'W_BAD_WORKING_DAYS'
   | 'W_BAD_SCOPE'
   | 'W_BAD_HOURS'
   | 'W_RESOURCES_NO_HEADER'
-  | 'W_DATE_TOO_LARGE'
   | 'E_SUMMARY_LINK'
   | 'W_SUMMARY_PREDS';
 
@@ -201,7 +204,7 @@ export interface Issue {
   taskId?: number;
   message: string;
   fix?: QuickFix;
-  /** The Tasks field the reader couldn't parse (W_BAD_DATE, W_BAD_NUMBER), as the Excel layer names it. */
+  /** The field the reader couldn't parse: of Tasks as the Excel layer names it, of the hours as `Project.timeText` does. */
   field?: string;
 }
 
@@ -283,7 +286,15 @@ export interface TaskCalc {
   forecastStart: ISODate;
   forecastFinish: ISODate;
   status: Status;
-  /** Slots (§5.1, §5.14): planned and forecast start, and finish as the slot it ends in (a start milestone: its day's end). */
+  /** Hours plan (§5.14): the times shown with the four dates above, for the first start and the last finish of several rows. */
+  plannedStartTime?: number;
+  plannedFinishTime?: number;
+  forecastStartTime?: number;
+  forecastFinishTime?: number;
+  /**
+   * Slots (§5.1, §5.14): planned and forecast start, and finish as the slot it ends in (a start milestone: its day's end).
+   * An hours plan's milestone is a moment: it ends with the hour before it and starts with the hour after it.
+   */
   ps: number;
   pf: number;
   fs: number;

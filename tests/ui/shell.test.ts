@@ -1,15 +1,20 @@
-import { createElement, type ReactElement } from 'react';
+import { act, createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../src/engine/dates';
 import { Dialog, focusedAction, type DialogAction } from '../../src/ui/common/Dialog';
 import { GRID_ID, moveIndex, popupTakesEscape, restoreFocus } from '../../src/ui/common/focus';
+import { deleteText } from '../../src/ui/common/Dialogs';
 import { ShortcutsDialog } from '../../src/ui/common/HelpDialogs';
 import { Menu, MenuEntries, type MenuEntry } from '../../src/ui/common/Menu';
 import { Popover } from '../../src/ui/common/Popover';
 import { Segmented } from '../../src/ui/common/Segmented';
 import { ToastHost, toastHeld, ToastView } from '../../src/ui/common/Toast';
-import { settleStatusDate } from '../../src/ui/header/Header';
+import { NewPlanDialog } from '../../src/ui/empty/NewPlanDialog';
+import { settleStatusDate } from '../../src/ui/header/StatusDate';
+import { useStore } from '../../src/store/store';
+import type { FakeElement } from './fakeDom';
+import { key, mounted, rule, styles } from './mount';
 
 const noop = () => {};
 const count = (html: string, part: string) => html.split(part).length - 1;
@@ -23,6 +28,17 @@ function dialogMarkup(element: ReactElement): string {
     quiet.mockRestore();
   }
 }
+
+describe('the delete confirm — SPEC §8', () => {
+  const said = (ids: number[], dependents: number, group?: { name: string; tasks: number }) => deleteText({ kind: 'delete', ids, dependents, ...(group ? { group } : {}) });
+
+  it('names a major task and counts its tasks; speaks of links only when some go', () => {
+    expect(said([2, 3, 4], 0, { name: 'Pump works', tasks: 2 })).toEqual({ title: 'Delete Pump works and its 2 tasks?', body: null });
+    expect(said([2, 3], 1, { name: 'Pump works', tasks: 1 })).toEqual({ title: 'Delete Pump works and its 1 task?', body: '1 task depends on these tasks. Their links will be removed.' });
+    expect(said([3], 3)).toEqual({ title: 'Delete task?', body: '3 tasks depend on this task. Their links will be removed.' });
+    expect(said([3, 4], 1)).toEqual({ title: 'Delete 2 tasks?', body: '1 task depends on the selected tasks. Their links will be removed.' });
+  });
+});
 
 describe('dialog focus — SPEC §7.11, §10', () => {
   const cancel = { label: 'Cancel', onClick: noop, primary: true };
@@ -95,6 +111,94 @@ describe('dialog focus — SPEC §7.11, §10', () => {
       restore(new El());
       expect(page.activeElement).toBe(field);
     });
+  });
+});
+
+describe('dialog text — SPEC §7.11', () => {
+  it('a file name without spaces wraps: nothing makes a dialog scroll sideways, or runs out of a toast, a panel or the start page', () => {
+    expect(rule('common/Dialog.css', '.dialog')).toContain('overflow-wrap: break-word;');
+    // `anywhere` where the text is a flex or grid item, which break-word leaves as wide as the word
+    for (const [file, selector] of [['common/controls.css', '.toast > span'], ['drawer/Drawer.css', '.pred-invalid > span'], ['issues/IssuesPanel.css', '.problem-msg']] as const)
+      expect(rule(file, selector), selector).toContain('overflow-wrap: anywhere;');
+    expect(styles('empty/EmptyState.css')).toContain('.empty-status { margin: var(--sp-4) 0 0; overflow-wrap: anywhere;');
+  });
+});
+
+describe('in use', () => {
+  const ui = mounted();
+  afterEach(() => useStore.setState({ plan: null, dialog: null, view: 'main' }));
+
+  it('New plan (§7.10): a start typed only in part is refused at its field and the dialog stays; the whole date creates the plan', async () => {
+    useStore.setState({ plan: null, dialog: { kind: 'newPlan' } });
+    await ui.mount(createElement(NewPlanDialog));
+    const start = ui.field('Project start');
+    await ui.typeInPart(start);
+    await ui.send(start, 'keydown', key('Enter'));
+    await ui.send(ui.button('Create plan'), 'click');
+    expect([ui.asked, useStore.getState().plan, useStore.getState().dialog?.kind]).toEqual([['Project start', 'Project start'], null, 'newPlan']);
+    await ui.type(start, '2026-12-29');
+    await ui.send(start, 'keydown', key('Enter'));
+    expect(useStore.getState().plan?.project.projectStart).toBe('2026-12-29');
+  });
+
+  describe('Enter held down — SPEC §7.11, §7.12', () => {
+    /** Whether the browser clicks `el` for this Enter. */
+    const clicks = async (el: FakeElement, repeat = false) => !(await ui.send(el, 'keydown', key('Enter', { repeat }))).defaultPrevented;
+
+    it('doesn’t answer the dialog it has opened: that takes a press of its own', async () => {
+      await ui.mount(createElement(Dialog, { title: 'Renumber IDs?', onCancel: noop, actions: [{ label: 'Renumber', onClick: noop, primary: true }], children: null }));
+      expect([await clicks(ui.button('Renumber'), true), await clicks(ui.button('Renumber'))]).toEqual([false, true]);
+      useStore.setState({ dialog: { kind: 'newPlan' } });
+      await ui.mount(createElement(NewPlanDialog));
+      await clicks(ui.field('Project name'), true); // from the New plan tile
+      expect([useStore.getState().plan, useStore.getState().dialog?.kind]).toEqual([null, 'newPlan']);
+    });
+
+    it('doesn’t pick from the menu it has opened, nor open that again after a choice', async () => {
+      await ui.mount(createElement(Menu, { label: 'Outline', icon: null, items: [{ label: 'New group', onSelect: noop }] }));
+      await ui.send(ui.named('Outline'), 'click');
+      expect([await clicks(ui.button('New group'), true), await clicks(ui.button('New group')), await clicks(ui.named('Outline'), true)]).toEqual([false, true, false]);
+    });
+  });
+
+  describe('a menu or popover that the keyboard leaves — SPEC §7.6, §7.12', () => {
+    const open = async () => {
+      const panel = createElement(Popover, { label: 'Filter', button: 'Filter', children: createElement('input', { 'aria-label': 'Late' }) });
+      const menu = createElement(Menu, { label: 'More', icon: null, items: [{ label: 'About', onSelect: noop }] });
+      await ui.mount(createElement('div', null, panel, menu, createElement('dialog', null, createElement('button', null, 'OK')), createElement('button', null, 'Next')));
+      for (const button of [ui.button('Filter'), ui.named('More')]) await ui.send(button, 'click');
+    };
+    const shown = () => [ui.named('Late'), ui.button('About')].filter((el) => el !== undefined);
+    /** The keyboard goes from each of them to `to`; undefined: to no control of the page, as with a look at another window. */
+    const leave = async (to?: FakeElement) => {
+      for (const from of shown()) await ui.send(from, 'focusout', to && { relatedTarget: to });
+    };
+
+    it('closes, as with a click elsewhere: left open it would lie over the chart, and the grid’s Ctrl+C would do nothing', async () => {
+      await open();
+      await leave();
+      await leave(ui.button('OK')); // a dialog over it gives the focus back
+      expect(shown()).toHaveLength(2);
+      await leave(ui.button('Next'));
+      expect(shown()).toHaveLength(0);
+    });
+
+    it('closes when another view or plan comes up: out of sight it would take the first Esc there', async () => {
+      await open();
+      await act(async () => useStore.setState({ view: 'print' }));
+      expect(shown()).toHaveLength(0);
+      await act(async () => useStore.setState({ view: 'main' }));
+      await ui.send(ui.button('Filter'), 'click');
+      expect(shown()).toHaveLength(1);
+      await act(async () => useStore.setState((s) => ({ session: s.session + 1 })));
+      expect(shown()).toHaveLength(0);
+    });
+  });
+
+  it('a toast’s words don’t take the keyboard from where it is; its button does — SPEC §7.11', async () => {
+    await ui.mount(createElement(ToastView, { toast: { id: 1, message: 'Task deleted', action: { label: 'Undo', run: noop } }, onHold: noop }));
+    const words = ui.classed('toast')[0]!.children[0]!;
+    expect([(await ui.send(words, 'mousedown')).defaultPrevented, (await ui.send(ui.button('Undo'), 'mousedown')).defaultPrevented]).toEqual([true, false]);
   });
 });
 

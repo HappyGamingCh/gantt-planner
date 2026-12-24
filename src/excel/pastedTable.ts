@@ -1,201 +1,67 @@
-// A table copied from Excel (SPEC §7.15): its heading row, what each column holds, and one task per row. Pure. The
-// heading names here are for pasting only: a file is read by schema.ts, where they could turn a user's own column into
-// Assigned or ID.
+// A table copied from Excel (SPEC §7.15): what each of its columns holds, and one task per row. Pure.
+import { createCalendar } from '../engine/calendar';
 import { toDayNumber } from '../engine/dates';
 import { MAX_LEVEL } from '../engine/outline';
-import type { ISODate } from '../engine/types';
-import { cleanName, parseDuration } from './cells';
-import { hasValue, isBlankCell, isExcelError } from './clipboardText';
-import { readDate, type DateOrder, type PastedDate } from './pastedDates';
-import { fieldOfHeader, headerKey, type TaskField } from './schema';
-
-/** The task values a pasted column can hold. `id`: the row's number in the list, which the others' links name. */
-export const PASTE_FIELDS = ['name', 'assigned', 'plannedStart', 'plannedDuration', 'plannedFinish', 'remarks', 'level', 'id', 'predecessors'] as const;
-export type PasteField = (typeof PASTE_FIELDS)[number];
-/** What a column is used for: a field, one of the plan's own columns, or nothing (''). */
-export type ColumnUse = PasteField | `extra:${string}` | '';
-
-/** What the plan says about how to read a paste. */
-export interface PasteContext {
-  /** Project Start: two-digit years and dates without a year are the nearest to it. */
-  near: ISODate;
-  order: DateOrder;
-  /** An hours plan's Hours per Day (§5.14). */
-  hoursPerDay?: number;
-  /** Its assignees and resources. */
-  people: readonly string[];
-  /** The headings of its own columns. */
-  ownColumns: readonly string[];
-}
-
-type DurationUnit = 'h' | 'd';
-
-const words = (...names: string[]) => names.map(headerKey);
-
-/** Heading names besides the Tasks sheet's own (§4.3), best first. */
-const MORE_NAMES: readonly [PasteField, readonly string[]][] = [
-  ['name', words('Activity', 'Activity Name', 'กิจกรรม', 'Task Description', 'Activity Description', 'Work Description', 'Job Description', 'Description of Work', 'Scope of Work', 'รายละเอียดงาน', 'รายการงาน', 'ขั้นตอน', 'Description', 'รายการ', 'รายละเอียด', 'งาน', 'Item', 'Job', 'Work', 'Scope')],
-  ['assigned', words('Responsible', 'Responsible Person', 'Resource Names', 'RP', 'Resp', 'Contractor', 'ผู้รับผิดชอบ', 'ผู้รับเหมา', 'ผู้ดำเนินการ', 'หน่วยงาน', 'Crew', 'Team', 'ทีม', 'ทีมงาน')],
-  ['plannedStart', words('Start Date', 'Plan Start Date', 'Planned Start Date', 'วันที่เริ่ม', 'วันเริ่ม', 'วันที่เริ่มต้น', 'เริ่ม', 'เริ่มต้น', 'Begin', 'From', 'ตั้งแต่', 'จาก')],
-  ['plannedFinish', words('End', 'End Date', 'Finish Date', 'Plan End', 'Planned End', 'Planned Finish Date', 'วันที่สิ้นสุด', 'วันสิ้นสุด', 'สิ้นสุด', 'วันที่แล้วเสร็จ', 'วันที่เสร็จ', 'แล้วเสร็จ', 'Completion Date', 'Due Date', 'Until', 'To', 'ถึง')],
-  ['plannedDuration', words('Days', 'Dur', 'Original Duration', 'ระยะเวลา', 'จำนวนวัน', 'Hours', 'Hrs', 'จำนวนชั่วโมง')],
-  ['id', words('ลำดับ', 'ลำดับที่', 'ที่', 'Activity ID', 'WBS', 'Item')],
-  ['remarks', words('Note', 'หมายเหตุ')],
-];
-
-const HOURS = /^(h|hrs?|hours?|ชม|ชั่วโมง|จำนวนชั่วโมง)$/;
-const DAYS = /^(d|days?|วัน|จำนวนวัน)$/;
-
-/** A heading without text in parentheses, case, spaces and a final `.` `:` or `*`. */
-const nameKey = (heading: string) => headerKey(heading.replace(/\([^)]*\)/g, ' ')).replace(/[.:*]+$/, '');
-
-/** Every value a heading can stand for, the best name first ("Item" is the number of a row, or its task). */
-export function namesOf(heading: string): { field: TaskField; rank: number }[] {
-  const key = nameKey(heading);
-  const own = fieldOfHeader(key);
-  const more = MORE_NAMES.flatMap(([field, names]) => (names.includes(key) ? [{ field, rank: 1 + names.indexOf(key) }] : []));
-  // Over a list of work, "Scope" is the task.
-  return [...(own && own !== 'scope' ? [{ field: own, rank: 0 }] : []), ...more.sort((a, b) => a.rank - b.rank)];
-}
-
-/** The plan's own column a heading names (§4.3), as its tasks keep it. */
-const ownColumn = (heading: string, { ownColumns }: PasteContext) => (isBlankCell(heading) ? undefined : ownColumns.find((key) => headerKey(key) === headerKey(heading)));
-
-/** The unit a Duration heading gives its plain numbers: `Duration (hrs)`, `Days`, `ระยะเวลา (วัน)`. */
-export function unitOfHeading(heading: string): DurationUnit | undefined {
-  const inside = headerKey(/\(([^)]*)\)/.exec(heading)?.[1] ?? '').replace(/\.$/, '');
-  const found = [inside, nameKey(heading)].find((word) => HOURS.test(word) || DAYS.test(word));
-  return found === undefined ? undefined : HOURS.test(found) ? 'h' : 'd';
-}
-
-/**
- * A pasted duration in the plan's unit and steps (§4.7), or undefined when it isn't one. `unit`: the heading's, for a
- * number without its own. Hours can't be read in a days plan, as in a file.
- */
-export function readDuration(text: string, hoursPerDay?: number, unit?: DurationUnit): number | undefined {
-  const amount = text.trim().replace(/^(\d+),(\d{1,2})$/, '$1.$2');
-  const { value } = parseDuration(unit && /^[\d.]+$/.test(amount) ? `${amount} ${unit}` : amount, false, hoursPerDay);
-  if (value === undefined) return undefined;
-  return hoursPerDay === undefined ? Math.round(value * 2) / 2 : Math.round(value);
-}
-
-/** Outline numbers: 1, 1.1, 1.1.2, 2.0. */
-const OUTLINE = /^\d+(\.\d+)*\.?$/;
-/** The Level an outline number is at: 1.1.2 = 3, 1.0 = 1. */
-const outlineLevel = (text: string) => text.trim().replace(/\.$/, '').replace(/(\.0+)+$/, '').split('.').length;
-
-/** Whether a value can be what a heading above it says. */
-function fits(field: TaskField, text: string, ctx: PasteContext): boolean {
-  const isDate = () => readDate(text, ctx.order, ctx.near) !== undefined;
-  switch (field) {
-    case 'plannedStart':
-    case 'plannedFinish':
-      return isDate();
-    case 'plannedDuration':
-      return /^\s*[\d.]/.test(text) && !isDate();
-    case 'name':
-      return /[a-z\u0e01-\u0e2e]/i.test(text) && !isDate();
-    case 'assigned':
-      return !/^\s*[\d.,]+\s*$/.test(text) && !isDate(); // "Resource" over 6 is a head count
-    case 'id':
-      return /^\s*\d+\s*$/.test(text);
-    case 'level':
-      return /^\s*[1-8]\s*$/.test(text);
-    default:
-      return true;
-  }
-}
-
-/**
- * Whether a column's cells can be what its heading says: one value that fits is enough (the others show as unreadable).
- * With nothing but `####` the heading is all there is, so the dialog can say that its dates can't be read.
- */
-function columnFits(field: TaskField, rows: readonly string[][], c: number, ctx: PasteContext): boolean {
-  const values = valuesIn(rows, c);
-  return values.length > 0 ? values.some((v) => fits(field, v, ctx)) : field !== 'name' && rows.some((r) => isExcelError(r[c] ?? ''));
-}
-
-/** Rows of the paste that hold the column names, first and last (they can take two rows). */
-export interface Heading {
-  first: number;
-  last: number;
-}
-
-const HEADING_ROWS = 10; // how far down the names may start
-
-const columnsOf = (rows: readonly string[][]) => Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, c) => c);
-const valuesIn = (rows: readonly string[][], c: number) => rows.map((r) => r[c]).filter(hasValue);
-
-/** §7.15 Heading row: the one with the most known names over values that fit them; else one with a word over every date or number. */
-export function findHeading(rows: readonly string[][], ctx: PasteContext): Heading | undefined {
-  const known = (i: number) => {
-    const below = rows.slice(i + 1);
-    const names = (rows[i] ?? []).flatMap((cell, c): string[] => {
-      const field = namesOf(cell).find((n) => columnFits(n.field, below, c, ctx))?.field;
-      const own = field ?? ownColumn(cell, ctx);
-      return own !== undefined && (field || valuesIn(below, c).length > 0) ? [own] : [];
-    });
-    return new Set(names).size;
-  };
-  const counts = rows.slice(0, HEADING_ROWS).map((_, i) => known(i));
-  const most = Math.max(0, ...counts);
-  if (most >= 2) {
-    // Plan / Actual over Start / Finish: a neighbouring row with two names of its own belongs to the heading.
-    const names = (i: number) => new Set((rows[i] ?? []).flatMap((cell) => namesOf(cell).slice(0, 1).map((n) => n.field))).size >= 2;
-    const best = counts.indexOf(most);
-    return { first: best > 0 && names(best - 1) ? best - 1 : best, last: names(best + 1) ? best + 1 : best };
-  }
-  const first = rows.findIndex((r) => r.some((v) => !isBlankCell(v)));
-  const isAmount = (v: string) => readDate(v, ctx.order, ctx.near) !== undefined || readDuration(v, ctx.hoursPerDay) !== undefined;
-  const amounts = columnsOf(rows).filter((c) => {
-    const below = valuesIn(rows.slice(first + 1), c);
-    return below.filter(isAmount).length > below.length / 2;
-  });
-  const over = amounts.map((c) => rows[first]?.[c]).filter((v): v is string => hasValue(v) && !isAmount(v));
-  // A different word over each: a first task whose dates are both "TBA" is no heading.
-  const distinct = new Set(over.map((v) => v.trim().toLowerCase())).size;
-  return amounts.length >= 2 && distinct === amounts.length ? { first, last: first } : undefined;
-}
-
-/** Each column's name: the lowest one of the heading's rows; '' without a heading. */
-export function headingCells(rows: readonly string[][], heading: Heading | undefined): string[] {
-  const lines = heading ? rows.slice(heading.first, heading.last + 1) : [];
-  return columnsOf(rows).map((c) => lines.reduce((name, r) => (isBlankCell(r[c]) ? name : r[c]!.trim()), ''));
-}
-
-/** The rows below the heading (all of them without one), blank ones left out. */
-export const dataRows = (rows: readonly string[][], heading: Heading | undefined) =>
-  rows.slice(heading ? heading.last + 1 : 0).filter((r) => r.some((v) => !isBlankCell(v)));
-
-/** The columns that hold something below the heading: the others aren't shown. */
-export function usedColumns(rows: readonly string[][], heading: Heading | undefined): number[] {
-  const data = dataRows(rows, heading);
-  return columnsOf(rows).filter((c) => data.some((r) => !isBlankCell(r[c])));
-}
+import { finishSlotOf, startSlotOf } from '../engine/schedule';
+import { cleanName } from './cells';
+import { hasValue, isBlankCell } from './clipboardText';
+import { areOutline, OUTLINE, outlineLevel, SECTION } from './outlineNumbers';
+import { readDate, type PastedDate } from './pastedDates';
+import {
+  columnFits,
+  columnsOf,
+  dataRows,
+  exactDuration,
+  fits,
+  headingBands,
+  headingCells,
+  isPlanned,
+  namesOf,
+  ownColumn,
+  PASTE_FIELDS,
+  readDuration,
+  unitOfHeading,
+  usedColumns,
+  valuesIn,
+  type ColumnUse,
+  type Heading,
+  type PasteContext,
+  type PasteField,
+} from './pastedHeadings';
 
 type Kind = 'date' | 'number' | 'outline' | 'text' | 'none';
+/** An amount or a percentage: 1,250.00, 50%. */
+const AMOUNT = /^-?[\d.,\s]+%?$/;
 
-/** What most of a column's values are. */
+/** What most of a column's values are; amounts are none of these, so they can't be taken for names. */
 function kindOf(values: readonly string[], ctx: PasteContext): Kind {
   const most = (test: (v: string) => boolean) => values.filter(test).length > values.length / 2;
   if (values.length === 0) return 'none';
   if (most((v) => readDate(v, ctx.order, ctx.near) !== undefined)) return 'date';
   if (most((v) => readDuration(v, ctx.hoursPerDay) !== undefined)) return 'number';
-  return most((v) => OUTLINE.test(v.trim())) ? 'outline' : 'text';
+  if (most((v) => OUTLINE.test(v.trim()))) return 'outline';
+  return most((v) => !AMOUNT.test(v.trim())) ? 'text' : 'none';
 }
 
 /** Whether some column holds text, so the table can have task names at all. */
 export const hasText = (rows: readonly string[][], ctx: PasteContext): boolean => columnsOf(rows).some((c) => kindOf(valuesIn(rows, c), ctx) === 'text');
 
+const ACTUAL = /actual|จริง/i;
+/** Whether numbers are a running one, each one more than the one above; two durations can be 1 and 2. */
+const isRunning = (values: readonly string[]) => values.length > 2 && values.every((v, i) => i === 0 || Number(v) === Number(values[i - 1]) + 1);
+
 /** §7.15: what each column is, by its heading and then by its values. */
 export function guessColumns(rows: readonly string[][], heading: Heading | undefined, ctx: PasteContext): ColumnUse[] {
   const names = headingCells(rows, heading);
+  const bands = headingBands(rows, heading);
   const data = dataRows(rows, heading);
   const uses: ColumnUse[] = names.map(() => '');
   const columns = usedColumns(rows, heading);
   const free = new Set(columns);
   const values = columns.reduce((all, c) => all.set(c, valuesIn(data, c)), new Map<number, string[]>());
   const kinds = new Map(columns.map((c) => [c, kindOf(values.get(c)!, ctx)]));
+  const people = new Set(ctx.people.map((p) => p.toLowerCase()));
+  const isPerson = (name: string) => people.has(cleanName(name).toLowerCase());
   const put = (c: number | undefined, use: ColumnUse) => {
     if (c === undefined) return;
     uses[c] = use;
@@ -203,13 +69,17 @@ export function guessColumns(rows: readonly string[][], heading: Heading | undef
   };
   const has = (use: PasteField) => uses.includes(use);
   const freeOf = (kind: Kind) => [...free].filter((c) => kinds.get(c) === kind);
+  /** Never the plan's dates: "Start (Actual)", or Start under Actual. */
+  const isActual = (c: number) => ACTUAL.test(names[c]!) || ACTUAL.test(bands[c]!);
 
   // 1. By name, the best name first. A value the dialog doesn't take (progress, an actual date) sets its column aside.
   const named = columns.flatMap((c) => namesOf(names[c]!).map((n) => ({ c, ...n }))).sort((a, b) => a.rank - b.rank || a.c - b.c);
-  for (const { c, field } of named) {
-    if (!free.has(c)) continue;
+  for (const { c, field, rank } of named) {
+    // A name known only here names the plan's own column, if it has one called so; but a table has to have a Task.
+    const isOwn = rank > 0 && field !== 'name' && ownColumn(names[c]!, ctx) !== undefined;
+    if (!free.has(c) || isOwn) continue;
     if (!(PASTE_FIELDS as readonly string[]).includes(field)) free.delete(c);
-    else if (!has(field as PasteField) && columnFits(field, data, c, ctx)) put(c, field as PasteField);
+    else if (!has(field as PasteField) && !(isPlanned(field) && isActual(c)) && columnFits(field, data, c, ctx)) put(c, field as PasteField);
   }
   for (const c of [...free]) {
     const own = ownColumn(names[c]!, ctx);
@@ -219,24 +89,29 @@ export function guessColumns(rows: readonly string[][], heading: Heading | undef
   // 2. Task: the text column that says the most (tags are short, crews repeat), left of the dates when one is there.
   const dates = columns.filter((c) => kinds.get(c) === 'date');
   if (!has('name')) {
-    const text = freeOf('text').filter((c) => values.get(c)!.length >= data.length / 2);
-    const left = text.filter((c) => dates.length === 0 || c < dates[0]!);
+    const rather = (some: number[], is: (c: number) => boolean) => (some.some(is) ? some.filter(is) : some);
+    let text = freeOf('text').filter((c) => values.get(c)!.length >= data.length / 2);
+    text = rather(text, (c) => values.get(c)!.some((v) => fits('name', v, ctx))); // not Mon-02-Nov-26
+    text = rather(text, (c) => !values.get(c)!.every((v) => isPerson(v) || v.split(/[,;]/).every(isPerson)));
+    text = rather(text, (c) => dates.length === 0 || c < dates[0]!);
     const said = (c: number) => [...new Set(values.get(c)!.map((v) => v.trim()))].reduce((n, v) => n + v.length, 0);
-    put((left.length > 0 ? left : text).sort((a, b) => said(b) - said(a))[0], 'name');
+    put(text.sort((a, b) => said(b) - said(a))[0], 'name');
   }
   const task = uses.indexOf('name');
 
-  // 3. Outline numbers left of Task are its Level, under a "No." heading too.
+  // 3. Outline numbers left of Task are its Level, under "No." or in the plan's own WBS too. Titles and totals have none.
   if (task >= 0 && !has('level')) {
+    const tasks = data.filter((r) => hasValue(r[task]));
     const outline = columns.find((c) => {
-      const v = values.get(c)!;
-      return c < task && (free.has(c) || uses[c] === 'id') && v.length >= data.length / 2 && v.every((x) => OUTLINE.test(x.trim())) && v.some((x) => /^\d+\.\d/.test(x.trim()));
+      const v = valuesIn(tasks, c);
+      const isNumber = namesOf(names[c]!).some((n) => n.field === 'id');
+      return c < task && (free.has(c) || isNumber) && v.length >= tasks.length / 2 && areOutline(v, isNumber);
     });
     put(outline, 'level');
   }
 
   // 4. Dates no heading names are the start and the finish: left out, they would be lost unseen.
-  const [start, finish] = dates.filter((c) => free.has(c));
+  const [start, finish] = dates.filter((c) => free.has(c) && !isActual(c));
   const byName = new Set(named.map((n) => n.field)).size >= 2;
   if (!byName || !(has('plannedStart') || has('plannedFinish'))) {
     if (!has('plannedStart')) put(start, 'plannedStart');
@@ -248,34 +123,98 @@ export function guessColumns(rows: readonly string[][], heading: Heading | undef
   if (!has('plannedDuration')) {
     const [s, f] = [uses.indexOf('plannedStart'), uses.indexOf('plannedFinish')];
     const numbers = freeOf('number');
-    if (s >= 0 && f >= 0) put(agreeingColumn(data, s, f, numbers, ctx), 'plannedDuration');
+    // The rows' own numbers can agree with short tasks by chance: those running on, and those in front of the task and its
+    // dates, unless they have a unit (2 days).
+    const isOwn = (c: number) => isRunning(values.get(c)!) || (c < Math.min(task, s, f) && values.get(c)!.some((v) => /^[\d.,\s]+$/.test(v)));
+    if (s >= 0 && f >= 0) put(agreeingColumn(data, s, f, numbers.filter((c) => !isOwn(c)), ctx), 'plannedDuration');
     else {
       const right = numbers.filter((c) => c > task);
       if (right.length === 1) put(right[0], 'plannedDuration');
     }
   }
-  if (!has('assigned')) {
-    const people = new Set(ctx.people.map((p) => p.toLowerCase()));
-    put(freeOf('text').find((c) => values.get(c)!.some((v) => v.split(/[,;]/).some((name) => people.has(cleanName(name).toLowerCase())))), 'assigned');
-  }
+  if (!has('assigned')) put(freeOf('text').find((c) => values.get(c)!.some((v) => v.split(/[,;]/).some(isPerson))), 'assigned');
   return uses;
 }
 
-/** The number column that says what the two dates say in most rows: the days from one to the other, 0 or a half on one day. */
+/**
+ * The number column that says in most rows how long it is from one date to the other: in days, 0 or a half on one day, or in
+ * hours where the dates of an hours plan have times. Counted through, or only the days and hours the plan works.
+ */
 function agreeingColumn(data: readonly string[][], start: number, finish: number, numbers: readonly number[], ctx: PasteContext): number | undefined {
-  const dated = data.flatMap((r) => {
-    const [s, f] = [start, finish].map((c) => readDate(r[c] ?? '', ctx.order, ctx.near)?.date);
-    return s && f ? [{ row: r, days: toDayNumber(f) - toDayNumber(s) + 1 }] : [];
+  const cal = ctx.calendar ?? createCalendar([]);
+  const dated = data.flatMap((row) => {
+    const [s, f] = [start, finish].map((c) => readDate(row[c] ?? '', ctx.order, ctx.near));
+    if (!s || !f) return [];
+    const days = toDayNumber(f.date) - toDayNumber(s.date);
+    if (cal.time.unit !== 'Hours' || (s.time ?? f.time) === undefined) return [{ row, inHours: false, through: days + 1, worked: cal.countWorkdays(s.date, f.date) }];
+    const worked = cal.countSlots(startSlotOf(cal, s.date, false, s.time), finishSlotOf(cal, f.date, false, f.time));
+    return [{ row, inHours: true, through: days * 24 + Math.round(((f.time ?? 0) - (s.time ?? 0)) / 60), worked }];
   });
-  const agreeing = (c: number) =>
-    dated.filter(({ row, days }) => {
+  const agreeing = (c: number, count: 'through' | 'worked') =>
+    dated.filter(({ row, inHours, [count]: length }) => {
       const amount = readDuration(row[c] ?? '', ctx.hoursPerDay);
-      const inDays = amount === undefined ? undefined : amount / (ctx.hoursPerDay ?? 1);
-      return inDays !== undefined && (Math.ceil(inDays) === days || (inDays === 0 && days === 1));
+      if (amount === undefined || inHours) return amount === length;
+      const days = amount / (ctx.hoursPerDay ?? 1);
+      return Math.ceil(days) === length || (days === 0 && length === 1);
     }).length;
-  const best = [...numbers].sort((a, b) => agreeing(b) - agreeing(a))[0];
-  return best !== undefined && agreeing(best) > dated.length / 2 ? best : undefined;
+  const most = (c: number) => Math.max(agreeing(c, 'through'), agreeing(c, 'worked'));
+  const best = [...numbers].sort((a, b) => most(b) - most(a))[0];
+  return best !== undefined && most(best) > dated.length / 2 ? best : undefined;
 }
+
+/** A row that adds up the ones above it. */
+const TOTAL = /^((sub|grand)[ -]?)?totals?\b|^sum\b|^รวม/i;
+/** Whether a name says no more than that (`Total days` neither): such a row is no task. */
+export const isTotal = (name: string): boolean => /^(((sub|grand)[ -]?)?totals?( (days|hours|duration))?|sum|รวม(ทั้งสิ้น|ทั้งหมด|จำนวน|วัน|ชั่วโมง)*)\s*:?$/i.test(name.trim());
+
+/** A name without MS Project's units (`Crew A[2]`, `Crew A[50%]`: two and a half of them), unless the plan has someone called so. */
+export const withoutUnits = (name: string, people: readonly string[]): string =>
+  people.some((p) => p.toLowerCase() === cleanName(name).toLowerCase()) ? name : name.replace(/\[\d[^\]]*\]\s*$/, '');
+
+/**
+ * Where a row without a Task has its name: left of Task, as its only text (a heading merged across the row, as in a file,
+ * §4.7); -1 when it has none. With dates or days beside it (Primavera's bands) only right above a task, and never a total.
+ */
+function titleColumn(row: readonly string[], next: readonly string[] | undefined, task: number, ctx: PasteContext): number {
+  const filled = row.flatMap((v, c) => (hasValue(v) ? [c] : []));
+  const isAmount = (v: string) => readDate(v, ctx.order, ctx.near) !== undefined || readDuration(v, ctx.hoursPerDay) !== undefined || AMOUNT.test(v.trim());
+  const [at, ...others] = filled.length === 1 ? filled : filled.filter((c) => !isAmount(row[c]!));
+  if (at === undefined || others.length > 0 || at > task || OUTLINE.test(row[at]!.trim())) return -1;
+  return filled.length === 1 || (hasValue(next?.[task]) && !TOTAL.test(row[at]!.trim())) ? at : -1;
+}
+
+/**
+ * The Levels of numbered rows. A title over them has no number: it goes one above the lowest, and when the numbers start
+ * at the top themselves, they go one down. A note below the last task is at the top: in the group above it would move
+ * that group's dates. A task without a number (undefined) goes with the deeper of its neighbours among outline numbers;
+ * in a Level column it stays blank, to be read as in a file (§4.7).
+ */
+function levelsOf(rows: readonly { number: number | undefined; title: boolean }[], isOutline: boolean): (number | undefined)[] {
+  const numbers = rows.flatMap((r) => (r.number === undefined ? [] : [r.number]));
+  if (numbers.length === 0) return rows.map(() => undefined);
+  const top = Math.min(...numbers);
+  const last = rows.findLastIndex((r) => !r.title);
+  const down = top === 1 && rows.some((r, i) => r.title && i < last) ? 1 : 0;
+  const nextTo = (i: number, step: 1 | -1): number => {
+    const row = rows[i + step];
+    return !row || row.title ? 0 : (row.number ?? nextTo(i + step, step));
+  };
+  return rows.map(({ number, title }, i) => {
+    if (title) return i < last ? Math.max(1, top - 1) : 1;
+    const own = number ?? (isOutline ? Math.max(nextTo(i, -1), nextTo(i, 1)) : 0);
+    return own === 0 ? undefined : Math.min(MAX_LEVEL, own + down);
+  });
+}
+
+/** A value of one of the plan's own columns: a number when it is one and nothing is lost (not 007 or 1.10), or in a column of numbers. */
+function ownValue(text: string, ofNumbers: boolean): string | number {
+  const plain = /^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, '') : text; // 1,250.50
+  const exact = plain.replace(/\D/g, '').length <= 15 && (ofNumbers || String(Number(plain)) === plain); // Excel keeps 15 digits
+  return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(plain) && exact ? Number(plain) : text;
+}
+
+/** The number of a row of the list, which links name: "A" is a section's letter, none. */
+export const rowNumber = (text: string | undefined): number | undefined => (/^\s*\d+\s*$/.test(text ?? '') ? Number(text) : undefined);
 
 /** A pasted row as a task, before it has a place, an ID and links. */
 export interface PastedRow {
@@ -285,6 +224,8 @@ export interface PastedRow {
   finish?: PastedDate;
   /** In the plan's unit. */
   duration?: number;
+  /** The same before it was rounded to half days or whole hours. */
+  unrounded?: number;
   level?: number;
   /** Its number in the pasted list, which the links of the other rows name. */
   no?: number;
@@ -292,16 +233,19 @@ export interface PastedRow {
   remarks: string;
   /** Values of the plan's own columns. */
   extra: Record<string, string | number>;
-  /** The row as pasted, and the columns whose value can't be read. */
+  /** The row as pasted (a title without its own cell: it stands under Task), and the columns whose value can't be read. */
   cells: string[];
   unreadable: number[];
 }
 
 export interface PastedRows {
   rows: PastedRow[];
-  /** Rows with values but without a name: left out. */
+  /** Rows with values but without a task's name, totals among them: left out. */
   nameless: number;
-  /** Rows with only a name before a row with values: major tasks if the user says so (0: nothing to ask). */
+  /**
+   * Rows with only a name before a row with values, or among outline numbers without one before a row at the top: major
+   * tasks if the user says so (0: nothing to ask).
+   */
   headings: number;
   /** The list starts with such a row, so they are taken for major tasks unless the user says no. */
   headingFirst: boolean;
@@ -313,21 +257,28 @@ export function readRows(rows: readonly string[][], heading: Heading | undefined
   const columnOf = (use: PasteField) => uses.indexOf(use);
   const task = columnOf('name');
   const data = dataRows(rows, heading);
-  const unit = columnOf('plannedDuration') >= 0 ? unitOfHeading(names[columnOf('plannedDuration')]!) : undefined;
-  /** The column a row's name stands in: Task, or left of it when that is the row's only text (a heading merged across the row, as in a file, §4.7). */
-  const nameColumn = (r: string[]): number => {
-    if (hasValue(r[task])) return task;
-    const filled = r.flatMap((v, c) => (hasValue(v) ? [c] : []));
-    return filled.length === 1 && filled[0]! < task && !OUTLINE.test(r[filled[0]!]!.trim()) ? filled[0]! : -1;
-  };
-  const kept = task < 0 ? [] : data.map((cells) => ({ cells, from: nameColumn(cells) })).filter((r) => r.from >= 0);
-  const cellOf = (r: { cells: string[] }, use: PasteField) => r.cells[columnOf(use)];
-  const onlyName = kept.map((r) => !(['plannedStart', 'plannedFinish', 'plannedDuration', 'assigned'] as const).some((f) => hasValue(cellOf(r, f))));
-  const leads = onlyName.map((only, i) => only && onlyName[i + 1] === false);
-  const headings = columnOf('level') < 0 ? leads.filter(Boolean).length : 0;
-  const headingFirst = headings > 0 && onlyName[0] === true;
+  // The unit of the table's durations is that of its lags, also when the durations themselves aren't used.
+  const unit = unitOfHeading(names[columnOf('plannedDuration')] ?? names.find((name) => namesOf(name).some((n) => n.field === 'plannedDuration')) ?? '');
+  const cellOf = (r: { cells: string[] }, use: PasteField) => (r.cells[columnOf(use)] ?? '').trim();
+  const isSum = (cells: string[]) => isTotal(cells[task] ?? '') && !(['plannedStart', 'plannedFinish'] as const).some((f) => hasValue(cellOf({ cells }, f)));
+  const kept = task < 0 ? [] : data.map((cells, i) => ({ cells, from: isSum(cells) ? -1 : hasValue(cells[task]) ? task : titleColumn(cells, data[i + 1], task, ctx) })).filter((r) => r.from >= 0);
+
+  // The Levels: from outline numbers or a Level column; without one, from the rows with only a name, if those are major tasks.
+  const hasLevel = columnOf('level') >= 0;
+  const levelTexts = kept.map((r) => (r.from === task ? cellOf(r, 'level') : ''));
+  const isOutline = levelTexts.some((text) => /\d\.\d/.test(text));
+  const isSection = (text: string) => isOutline && SECTION.test(text);
+  const numbers = levelTexts.map((text) => (OUTLINE.test(text) ? Math.min(MAX_LEVEL, isOutline ? outlineLevel(text) : Number(text)) : undefined));
+  const top = Math.min(...numbers.filter((n) => n !== undefined));
+
+  const onlyName = kept.map((r) => r.from !== task || !(['plannedStart', 'plannedFinish', 'plannedDuration', 'assigned'] as const).some((f) => hasValue(cellOf(r, f))));
+  const leads = kept.map((r, i) => onlyName[i]! && (hasLevel ? r.from === task && levelTexts[i] === '' && numbers[i + 1] === top : onlyName[i + 1] === false));
+  const headings = leads.filter(Boolean).length;
+  const headingFirst = headings > 0 && (hasLevel ? leads[0]! : onlyName[0]!);
   const grouped = headings > 0 && (majors ?? headingFirst);
-  const outline = kept.some((r) => /\d\.\d/.test(cellOf(r, 'level') ?? ''));
+  /** A row that names those below it: merged across the row, with a section's letter, or with only a name and no number. */
+  const isTitle = (i: number) => kept[i]!.from !== task || isSection(levelTexts[i]!) || (onlyName[i]! && numbers[i] === undefined && levelTexts[i] !== '') || (grouped && leads[i]!);
+  const levels = hasLevel ? levelsOf(kept.map((_, i) => ({ number: numbers[i], title: isTitle(i) })), isOutline) : grouped ? onlyName.map((only) => (only ? 1 : 2)) : [];
 
   const read = kept.map(({ cells, from }, i): PastedRow => {
     const unreadable: number[] = [];
@@ -341,27 +292,33 @@ export function readRows(rows: readonly string[][], heading: Heading | undefined
       return parsed;
     };
     const date = (text: string) => readDate(text, ctx.order, ctx.near);
-    const levelOf = (text: string) => (!OUTLINE.test(text) ? undefined : Math.min(MAX_LEVEL, outline ? outlineLevel(text) : Number(text)));
-    const no = cells[columnOf('id')]?.trim() ?? '';
+    const person = (text: string) => cleanName(withoutUnits(text, ctx.people));
+    /** Links as the plan reads them: MS Project's `3FS+2 days` as `3FS+2d`, a lag without a unit in the durations' own. */
+    const links = (text: string) => {
+      const short = text.replace(/(\d)\s*([dh])(ays?|rs?|ours?)\b/gi, '$1$2');
+      return unit ? short.replace(/([+-]\s*[\d.]*[1-9][\d.]*)(?=\s*([,;\r\n]|$))/g, `$1${unit}`) : short;
+    };
+    value('level', (text) => (OUTLINE.test(text) || isSection(text) ? text : undefined));
     const row: PastedRow = {
       name: cleanName(cells[from]!),
-      assigned: value('assigned', (text) => text.split(/[,;]/).map(cleanName).filter((n) => hasValue(n) && !/^\d+$/.test(n))) ?? [],
+      assigned: value('assigned', (text) => text.split(/[,;]/).map(person).filter((n) => hasValue(n) && !/^\d+$/.test(n))) ?? [],
       start: value('plannedStart', date),
       finish: value('plannedFinish', date),
       duration: value('plannedDuration', (text) => readDuration(text, ctx.hoursPerDay, unit)),
-      level: grouped ? (onlyName[i] ? 1 : 2) : value('level', levelOf),
-      no: /^\d+$/.test(no) ? Number(no) : undefined, // "A" is a section's letter, no problem: no link can name it
-      predecessors: value('predecessors', (text) => text.replace(/(\d)\s*([dh])(ays?|rs?|ours?)\b/gi, '$1$2')) ?? '', // MS Project's `3FS+2 days`
+      unrounded: exactDuration(cells[columnOf('plannedDuration')] ?? '', ctx.hoursPerDay, unit),
+      level: levels[i],
+      no: rowNumber(cells[columnOf('id')]),
+      predecessors: value('predecessors', links) ?? '',
       remarks: value('remarks', (text) => text) ?? '',
       extra: {},
-      cells,
+      cells: from === task ? cells : cells.map((v, c) => (c === from ? '' : v)),
       unreadable,
     };
     for (const use of uses) {
       if (!use.startsWith('extra:')) continue;
+      const key = use.slice('extra:'.length);
       const text = value(use, (v) => v);
-      // Not 007: a number with zeros in front is a code.
-      if (text !== undefined) row.extra[use.slice('extra:'.length)] = /^-?(0|[1-9]\d*)(\.\d+)?$/.test(text) ? Number(text) : text;
+      if (text !== undefined) row.extra[key] = ownValue(text, ctx.numberColumns?.has(key) ?? false);
     }
     return row;
   });

@@ -73,24 +73,52 @@ export function daySegments(start: ISODate, days: number): Segment[] {
   });
 }
 
+/** A day's name as it fits its px: "Mon 2 Nov 2026", "Mon 2 Nov", "2 Nov" or "2". */
+export function dayText(label: string, px: number): string {
+  const [weekday, day, month] = label.split(' ') as [string, string, string];
+  return px >= 110 ? label : px >= 80 ? `${weekday} ${day} ${month}` : px >= 48 ? `${day} ${month}` : day;
+}
+
 /** Bottom tier at the Hour zoom: each working hour of each day, labelled with the hour it starts ("08"). */
 export function hourSegments(days: number, time: TimeSettings): Segment[] {
   const h = time.hoursPerDay;
-  const labels = Array.from({ length: h }, (_, k) => String(Math.floor(hourStart(k, time) / 60) % 24).padStart(2, '0'));
+  const labels = Array.from({ length: h }, (_, k) => {
+    const at = hourStart(k, time);
+    const hour = String(Math.floor(at / 60) % 24).padStart(2, '0');
+    // "07:30" is wider than its hour: every other one, and not the day's last, which would run into the next day's first.
+    return at % 60 === 0 ? hour : k % 2 === 0 && k + 1 < h ? `${hour}:${String(at % 60).padStart(2, '0')}` : '';
+  });
   return Array.from({ length: days * h }, (_, i) => ({ label: labels[i % h]!, day: Math.floor(i / h) + (i % h) / h, days: 1 / h }));
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-/** Top tier: one segment per month, e.g. "Nov 2026". */
-export function monthSegments(start: ISODate, days: number): Segment[] {
+/** Whether a whole month is too narrow for January's "2027" (a plan of years fitted to a page). */
+const yearsOnly = (px: number) => 31 * px <= 28;
+
+/**
+ * A month's name as it fits a scale: "Nov 2026"; where a whole month is too narrow for that (a long plan fitted to a
+ * page), "Nov", and January its year.
+ */
+export function monthText(label: string, px: number): string {
+  if (30 * px > 62) return label;
+  const [name, year] = label.split(' ') as [string, string];
+  return name === 'Jan' ? year : name;
+}
+
+/** Whether weeks are wide enough apart for a line at each Monday. */
+export const weeksApart = (px: number): boolean => 7 * px >= 8;
+
+/** Top tier: one segment per month, e.g. "Nov 2026"; at a scale too small for a month's name, one per year: "2026". */
+export function monthSegments(start: ISODate, days: number, px = Infinity): Segment[] {
   const first = toDayNumber(start);
+  const years = yearsOnly(px);
   const segments: Segment[] = [];
   for (let i = 0; i < days; i++) {
     const d = fromDayNumber(first + i);
     const last = segments.at(-1);
-    if (last && d.slice(8, 10) !== '01') last.days++;
-    else segments.push({ label: `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`, day: i, days: 1 });
+    if (last && !d.endsWith(years ? '-01-01' : '-01')) last.days++;
+    else segments.push({ label: years ? d.slice(0, 4) : `${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`, day: i, days: 1 });
   }
   return segments;
 }
@@ -123,8 +151,9 @@ export function gridColumns(scale: GanttScale): { weeks: number[]; days: number[
   const days: number[] = [];
   const hours: number[] = [];
   const h = scale.detail === 'hour' && scale.time ? scale.time.hoursPerDay : 0;
+  const narrow = !weeksApart(scale.px); // Mondays this close would be a grey field: the months' first days instead
   for (let i = 0; i < scale.days; i++) {
-    if (dayOfWeek(fromDayNumber(first + i)) === 1) weeks.push(i);
+    if (narrow ? fromDayNumber(first + i).endsWith('-01') : dayOfWeek(fromDayNumber(first + i)) === 1) weeks.push(i);
     else if ((scale.detail === 'day' || scale.detail === 'hour') && i > 0) days.push(i);
     for (let k = 1; k < h; k++) hours.push(i + k / h);
   }
@@ -209,14 +238,14 @@ export function layoutChips(width: number, status?: { x: number; text: string },
 
 /**
  * Top-tier month label: where its text starts, as an offset from the month's start (6 px), moved to the right of a
- * chip it would run into; null when the month is too narrow or the moved label no longer fits in it. A month that
- * runs past the chart's right `edge` counts only up to it.
+ * chip it would run into; null when the month (or the year) is too narrow or the moved label no longer fits in it. One
+ * that runs past the chart's right `edge` counts only up to it.
  */
 export function monthLabelOffset(m: Segment, px: number, chips: readonly ChipBox[], edge = Infinity): number | null {
   const left = m.day * px;
   const right = Math.min((m.day + m.days) * px, edge);
-  if (right - left <= 56) return null;
   const textWidth = m.label.length * 7;
+  if (m.label === '' || right - left <= Math.min(56, textWidth)) return null;
   let start = left + 6;
   for (const c of [...chips].sort((a, b) => a.cx - b.cx)) {
     if (start < c.cx + c.w / 2 && start + textWidth > c.cx - c.w / 2) start = c.cx + c.w / 2 + 6;
@@ -259,6 +288,9 @@ export function fillScale(scale: GanttScale, width: number): GanttScale {
 
 /** Days ganttRange always adds after the latest date (5 working days ≥ 5 calendar days). */
 const TAIL_DAYS = 5;
+
+/** Room on paper right of the last Track bar for its label: a milestone's "19 Oct · +12d", an hours plan's "28 Nov 12:00 · +116h". */
+export const trackLabelRoom = (hours: boolean): number => (hours ? 140 : 100);
 
 /**
  * A scale that fits [start, end] into `width` px (the report's Gantt appendix). With `labelRoom`, the scale shrinks

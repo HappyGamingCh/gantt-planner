@@ -2,12 +2,11 @@
 // error screen's download are in save.ts.
 import { computePlan } from '../engine/compute';
 import { addDays, dayOfWeek, isPlanDate } from '../engine/dates';
-import { makeIssue } from '../engine/issues';
 import type { Change, ISODate, Issue, Plan, Task } from '../engine/types';
+import { cleanName } from '../excel/cells';
 import { loadWorkbook, workbookBytes, type Workbook } from '../excel/exceljs';
 import { emptyLayout, readPlan } from '../excel/read';
 import { createTemplate } from '../excel/template';
-import { listText, scanFile } from '../excel/unsupported';
 import { calculatedChanges } from '../excel/write';
 import { download } from '../io/download';
 import { PickerBlockedError, droppedFile, isNotFound, isXlsxName, pickFile, readHandle, reopen, type OpenedFile } from '../io/fileAccess';
@@ -155,7 +154,7 @@ function leaveReport(): Pick<State, 'view'> {
 export function createPlan(fields: { name: string; owner: string; projectStart: ISODate }): void {
   if (isBusy()) return; // backstop: guard() already waits for a running save
   if (!isPlanDate(fields.projectStart)) return showToast(DATE_RANGE_MESSAGE); // the dialog stays open to fix it
-  const name = fields.name.trim() || 'Untitled project';
+  const name = cleanName(fields.name) || 'Untitled project';
   const plan: Plan = {
     project: { name, owner: fields.owner.trim(), projectStart: fields.projectStart, statusDate: todayISO(), mode: 'Plan' },
     tasks: [{ id: 1, name: NEW_TASK, assigned: [], predecessorsText: '', plannedStart: fields.projectStart, plannedDuration: 1, progress: 0, remarks: '', extra: {} }],
@@ -168,7 +167,7 @@ export function createPlan(fields: { name: string; owner: string; projectStart: 
     ...leaveReport(),
     plan,
     result: computePlan(plan),
-    file: { name: fileName, workbook: createTemplate(), layout: emptyLayout(), unsupported: [] },
+    file: { name: fileName, workbook: createTemplate(), layout: emptyLayout(), splits: false },
     dirty: true,
     maxIdEver: 1,
     session: get().session + 1,
@@ -210,13 +209,9 @@ async function open(file: OpenedFile): Promise<void> {
   }
   const { handle, lastModified, name } = file;
   try {
-    const scan = await scanFile(new Uint8Array(file.bytes));
-    const read = readPlan(workbook, todayISO(), scan.filtered);
+    const read = readPlan(workbook, todayISO());
     const result = computePlan(read.plan);
-    // The first Save asks about what it removes and what it converts (tables, merged cells) (§3.5).
-    const unsupported = [...scan.unsupported, ...read.converted];
-    const fileIssues = scan.unsupported.length > 0 ? [makeIssue('W_UNSUPPORTED_CONTENT', { parts: listText(scan.unsupported) })] : [];
-    const readIssues = [...fileIssues, ...withRows(read.issues, read.plan.tasks)];
+    const readIssues = withRows(read.issues, read.plan.tasks);
     const changes = [...read.changes, ...result.changes, ...calculatedChanges(read.plan.tasks, read.layout, result)];
     set({
       ...CLOSED,
@@ -225,7 +220,7 @@ async function open(file: OpenedFile): Promise<void> {
       result,
       readIssues,
       changes,
-      file: { name, handle, lastModified, workbook, layout: read.layout, unsupported },
+      file: { name, handle, lastModified, workbook, layout: read.layout, splits: read.splits },
       // The app doesn't auto-save: anything it filled or corrected waits for Save (§5.3).
       dirty: changes.length > 0,
       cleanPlan: changes.length > 0 ? null : read.plan,

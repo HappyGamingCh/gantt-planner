@@ -22,10 +22,12 @@ export const toastHeld = (holds: ToastHolds, id: number): boolean => holds.hover
 /**
  * Shows the current toast (SPEC §7.11), longer while it is hovered or focused, so Undo or Review can't vanish
  * under the cursor; Esc on it dismisses it. The polite live region is always on the page and the toast is keyed by
- * id, so screen readers announce every message, the same one twice included.
+ * id, so screen readers announce every message, the same one twice included. An open dialog lies over the whole page, so
+ * it has a region of its own (`inDialog`) and the page's is empty meanwhile: the words alone, since Undo and Review act on
+ * the page behind it.
  */
-export function ToastHost() {
-  const toast = useStore((s) => s.toast);
+export function ToastHost({ inDialog = false }: { inDialog?: boolean }) {
+  const toast = useStore((s) => ((s.dialog !== null) === inDialog ? s.toast : null));
   const [holds, setHolds] = useState<ToastHolds>({ hover: null, focus: null });
   const held = toast !== null && toastHeld(holds, toast.id); // tied to this toast: it can't stay stuck when the toast goes
   useEffect(() => {
@@ -35,7 +37,7 @@ export function ToastHost() {
   }, [toast, held]);
   return (
     <div className="toast-region" role="status" aria-live="polite" aria-atomic="true">
-      {toast && <ToastView key={toast.id} toast={toast} onHold={(by, on) => setHolds((h) => ({ ...h, [by]: on ? toast.id : null }))} />}
+      {toast && <ToastView key={toast.id} toast={inDialog ? { ...toast, action: undefined } : toast} onHold={(by, on) => setHolds((h) => ({ ...h, [by]: on ? toast.id : null }))} />}
     </div>
   );
 }
@@ -45,6 +47,9 @@ export function ToastView({ toast, onHold }: { toast: Toast; onHold: (by: keyof 
   return (
     <div
       className="toast"
+      onMouseDown={(e) => {
+        if (!(e.target as Element).closest('button')) e.preventDefault(); // its words can't take the keyboard: it stays where it is
+      }}
       onMouseEnter={() => onHold('hover', true)}
       onMouseLeave={() => onHold('hover', false)}
       onFocus={() => onHold('focus', true)}

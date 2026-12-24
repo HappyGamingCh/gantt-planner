@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { computePlan } from '../../src/engine/compute';
 import { outlineOf } from '../../src/engine/outline';
-import type { Task } from '../../src/engine/types';
-import { addPlace, insertTasks, pastedLevels, pastePlace } from '../../src/store/insert';
+import type { Project, Task } from '../../src/engine/types';
+import { addPlace, insertTasks, newStart, pastedLevels, pastePlace } from '../../src/store/insert';
 import { blockEnd, isSummaryAt, levelsOf, validLevels } from '../../src/store/outlineOps';
-import { makeTask } from '../engine/helpers';
+import { makeProject, makeTask } from '../engine/helpers';
 
 const plan = (...levels: number[]): Task[] => levels.map((level, i) => makeTask(i + 1, { level }));
 /** Where new tasks go, in words. */
@@ -93,5 +94,30 @@ describe('where new tasks go (SPEC §8)', () => {
     }
     expect(wrong).toEqual([]);
     expect(checked).toBeGreaterThan(20_000);
+  });
+});
+
+describe('when a new task starts (SPEC §8)', () => {
+  const H8 = { unit: 'Hours', hoursPerDay: 8, workStart: 480, breakStart: 720, breakEnd: 780 } as const;
+  const start = (near: Partial<Task> | undefined, project: Partial<Project>) => {
+    const task = makeTask(1, { plannedDuration: 1, ...near });
+    const p = { project: makeProject(project), tasks: [task], resources: [], holidays: [] };
+    const { plannedStart, plannedStartPM, plannedStartTime } = newStart(p, computePlan(p), near && task);
+    return [plannedStart, ...(plannedStartPM ? ['afternoon'] : []), ...(plannedStartTime === undefined ? [] : [plannedStartTime / 60])];
+  };
+
+  it('with the task it goes below, to the half day or hour; on Project Start with none', () => {
+    expect(start({ plannedStart: '2026-11-05', plannedStartPM: true }, {})).toEqual(['2026-11-05', 'afternoon']);
+    expect(start({ plannedStart: '2026-11-05', plannedStartTime: 13 * 60 }, { time: H8 })).toEqual(['2026-11-05', 13]);
+    expect(start(undefined, {})).toEqual(['2026-11-02']);
+  });
+
+  it('Track mode: never before the first working day or hour after the status date', () => {
+    const track = { mode: 'Track', statusDate: '2026-11-13' } as const;
+    expect(start({ plannedStart: '2026-11-05', plannedStartPM: true }, track)).toEqual(['2026-11-14']);
+    expect(start({ plannedStart: '2026-11-16', plannedStartPM: true }, track)).toEqual(['2026-11-16', 'afternoon']);
+    expect(start({ plannedStart: '2026-11-05' }, { ...track, time: H8, statusTime: 12 * 60 })).toEqual(['2026-11-13', 13]);
+    expect(start({ plannedStart: '2026-11-13', plannedStartTime: 15 * 60 }, { ...track, time: H8, statusTime: 12 * 60 })).toEqual(['2026-11-13', 15]);
+    expect(start({ plannedStart: '2026-11-05' }, { ...track, time: H8 })).toEqual(['2026-11-14', 8]); // no status time: the end of the day
   });
 });

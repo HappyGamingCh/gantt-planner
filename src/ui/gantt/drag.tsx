@@ -21,6 +21,8 @@ export interface Drag {
   kind: DragKind;
   /** Days the pointer has moved over the chart, in steps of a day or half a day (scrolling the chart counts). */
   days: number;
+  /** The drag goes by half days: the timeline shows single days. */
+  halves?: boolean;
   /** Where the pointer was when the press became a drag: the tooltip starts there, then follows the pointer itself. */
   at: Point;
 }
@@ -68,9 +70,9 @@ export interface DragDates {
 
 /**
  * Planned dates after dragging `days` days (whole or half), snapped to working halves. A resized bar keeps at least
- * one step: a day when the drag and the bar are whole days, else half a day.
+ * one step: half a day when the drag goes by half days (`halves`) or the bar has a half, else a day.
  */
-export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Calendar): DragDates {
+export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Calendar, halves = false): DragDates {
   if (cal.time.unit === 'Hours') return dragHours(r, kind, days, cal);
   const shift = Math.round(days * 2);
   const from = halfOf(r.plannedStart, r.plannedStartPM);
@@ -79,7 +81,7 @@ export function dragDates(r: TaskResult, kind: DragKind, days: number, cal: Cale
   if (kind === 'move') {
     s = cal.snapHalf(from + shift);
   } else {
-    const least = shift % 2 === 0 && Number.isInteger(r.plannedDuration) ? 2 : 1;
+    const least = halves || shift % 2 !== 0 || !Number.isInteger(r.plannedDuration) ? 1 : 2;
     duration = Math.max(least, cal.countHalves(from, finishHalf(r.plannedFinish, r.plannedFinishMidday) + shift)) / 2;
   }
   const f = finishFrom(s, duration, cal); // a milestone moves as a point: f = s
@@ -136,7 +138,7 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
       const update = () => {
         const days = dragDays(last.x, x0, pane?.scrollLeft ?? 0, left0, scale.px, current !== null, step);
         if (days === null || current?.days === days) return; // the chart re-renders only when the date changes
-        current = { row, kind, days, at: current?.at ?? last };
+        current = { row, kind, days, halves: step < 1, at: current?.at ?? last };
         setDrag(current);
       };
       // Near the pane's edges the chart scrolls by itself, a step per frame, until the pointer leaves the zone.
@@ -165,7 +167,7 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
         cancelAnimationFrame(frame);
         setDrag(null);
         if (!apply || !current || current.days === 0) return;
-        const dates = dragDates(row.r, kind, current.days, cal);
+        const dates = dragDates(row.r, kind, current.days, cal, current.halves);
         // Locked (a linked start, an FF task's finish): the edit is refused and the rule's toast says why.
         if (kind === 'move') editTask(row.task.id, 'plannedStart', { date: dates.start, afternoon: dates.startPM === true, ...(dates.startTime !== undefined ? { time: dates.startTime } : {}) });
         else if (resizable(row.r)) editTask(row.task.id, 'plannedDuration', dates.duration);
@@ -195,7 +197,7 @@ export function useBarDrag(scale: GanttScale, cal: Calendar) {
 export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; top: number; rowHeight: number; scale: GanttScale; cal: Calendar }) {
   const { r } = drag.row;
   if (lockOf(drag) !== null) return null;
-  const { start, finish, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal);
+  const { start, finish, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal, drag.halves);
   const mid = top + rowHeight / 2;
   const hours = scale.time && startTime !== undefined && finishTime !== undefined; // at their times (§5.14)
   if (r.plannedDuration === 0) {
@@ -211,7 +213,7 @@ export function DragGhost({ drag, top, rowHeight, scale, cal }: { drag: Drag; to
 export function DragTip({ drag, cal }: { drag: Drag; cal: Calendar }) {
   const { r } = drag.row;
   const locked = lockOf(drag);
-  const { start, finish, duration, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal);
+  const { start, finish, duration, startPM, finishMidday, startTime, finishTime } = dragDates(r, drag.kind, drag.days, cal, drag.halves);
   const from = startTime !== undefined ? withClock(formatDateLong(start), startTime) : withHalf(formatDateLong(start), startPM, 'afternoon');
   const to = finishTime !== undefined ? withClock(formatDateLong(finish), finishTime) : withHalf(formatDateLong(finish), finishMidday, 'midday');
   return (

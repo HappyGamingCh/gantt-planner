@@ -11,6 +11,7 @@ const WED = '2026-11-04';
 const THU = '2026-11-05';
 const FRI = '2026-11-06';
 const SAT = '2026-11-07';
+const SUN = '2026-11-08';
 const BEFORE = { statusDate: '2026-10-30' }; // a status date before the plan: forecasts follow the plan
 
 const dates = (r: ReturnType<typeof taskOf>) => [r.plannedStart, r.plannedFinish];
@@ -155,6 +156,27 @@ describe('a blank duration with FF links', () => {
   });
 });
 
+describe('a duration kept as text ("1 wk") with FF links', () => {
+  it('stays the 1-day stand-in after a save: its finish is not read as a duration from the start its FS link gives', () => {
+    // Save keeps the text and writes the dates made with the stand-in, so the plan opens with both (§4.8).
+    const others = [makeTask(1, { plannedStart: MON, plannedDuration: 5 }), makeTask(3, { plannedStart: MON, plannedDuration: 1 })];
+    const open = (fields: object) => run([...others, makeTask(2, { predecessorsText: '3, 1FF', unparsed: ['plannedDuration'], ...fields })], BEFORE);
+    const first = open({});
+    expect(taskOf(first, 2)).toMatchObject({ plannedDuration: 1, plannedStart: FRI, plannedFinish: FRI });
+    const again = open({ plannedStart: FRI, plannedFinish: FRI });
+    expect(taskOf(again, 2)).toMatchObject({ plannedDuration: 1, plannedStart: FRI, plannedFinish: FRI });
+    expect(taskOf(open({ plannedFinish: FRI }), 2)).toMatchObject({ plannedDuration: 1, plannedStart: FRI }); // its start kept as text too
+  });
+
+  it('a blank one runs over the task’s own dates, not from the start its FS link gives', () => {
+    const r = run(
+      [makeTask(1, { plannedStart: MON, plannedDuration: 5 }), makeTask(3, { plannedStart: MON, plannedDuration: 1 }), makeTask(2, { predecessorsText: '3, 1FF', plannedStart: THU, plannedFinish: FRI })],
+      BEFORE,
+    );
+    expect(taskOf(r, 2)).toMatchObject({ plannedDuration: 2, plannedStart: THU, plannedFinish: FRI });
+  });
+});
+
 describe('FF in Track mode (§5.4 frozen, §5.6)', () => {
   it('keeps a stored baseline, and the forecast follows the predecessor', () => {
     const r = run(
@@ -166,6 +188,28 @@ describe('FF in Track mode (§5.4 frozen, §5.6)', () => {
     );
     expect(dates(taskOf(r, 2))).toEqual([MON, MON]); // frozen
     expect(taskOf(r, 2)).toMatchObject({ forecastStart: WED, forecastFinish: WED, variance: 2, status: 'Late' });
+  });
+
+  it('keeps a stored finish whose start is blank: the link gives no start, which is counted back from the finish', () => {
+    // Task 1 finishes on Wednesday. Task 2 has only its Planned Finish; the plan starts on Monday, as task 3 does.
+    const others = [makeTask(1, { plannedStart: MON, plannedDuration: 3, plannedFinish: WED }), makeTask(3, { plannedStart: MON, plannedDuration: 1, plannedFinish: MON })];
+    const second = (fields: object, predecessorsText = '1FF') => run([...others, makeTask(2, { predecessorsText, ...fields })], { mode: 'Track', ...BEFORE });
+    const planned = (fields: object, predecessorsText?: string) => {
+      const { plannedStart, plannedDuration, plannedFinish } = taskOf(second(fields, predecessorsText), 2);
+      return [plannedStart, plannedDuration, plannedFinish];
+    };
+    const NEXT_MON = '2026-11-09';
+    expect(planned({ plannedFinish: NEXT_MON })).toEqual([MON, 8, NEXT_MON]); // from the Project Start
+    expect(planned({ plannedFinish: MON })).toEqual([MON, 1, MON]); // before the link's
+    expect(planned({ plannedFinish: NEXT_MON, unparsed: ['plannedDuration'] })).toEqual([NEXT_MON, 1, NEXT_MON]); // "TBD": the 1 day
+    expect(planned({ plannedFinish: NEXT_MON, plannedDuration: 2 })).toEqual([SUN, 2, NEXT_MON]);
+    expect(planned({ plannedFinish: NEXT_MON }, '1FF, 3SS+1')).toEqual([TUE, 7, NEXT_MON]); // from the start the SS link gives
+    const starts = (fields: object) => second(fields).changes.filter((c) => c.taskId === 2 && c.field === 'Planned Start').map((c) => [c.to, c.reason]);
+    expect(starts({ plannedFinish: NEXT_MON })).toEqual([[MON, 'From Project Start']]);
+    expect(starts({ plannedFinish: NEXT_MON, plannedDuration: 2 })).toEqual([[SUN, 'From Planned Finish']]);
+    // Saved so and opened again it is the same baseline, and the forecast follows the predecessor.
+    const again = second({ plannedStart: MON, plannedDuration: 1, plannedFinish: MON });
+    expect([again.changes.filter((c) => c.taskId === 2), taskOf(again, 2).variance, taskOf(second({ plannedFinish: MON }), 2).variance]).toEqual([[], 2, 2]);
   });
 
   // Status date Tue 3 Nov, so R = Wed 4 Nov. Task 1 (Mon–Fri) is 20% done: 4 days left, Wed–Sat.

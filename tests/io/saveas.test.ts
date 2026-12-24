@@ -29,13 +29,29 @@ afterEach(() => {
 });
 
 describe('saveAs', () => {
-  it('suggests the name, then builds and writes the picked file', async () => {
+  it('makes the workbook, suggests the name, then writes the picked file', async () => {
     const target = fakeHandle('plan (copy).xlsx');
     const show = picker(async () => target.handle);
-    const outcome = await saveAs('plan (copy).xlsx', async () => bytes);
+    const order: string[] = [];
+    const build = async () => {
+      order.push(`built, picker shown ${show.mock.calls.length} times`);
+      return bytes;
+    };
+    const outcome = await saveAs('plan (copy).xlsx', build, undefined, () => order.push(`picked, written ${target.written.length} times`));
+    expect(order).toEqual(['built, picker shown 0 times', 'picked, written 0 times']);
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ suggestedName: 'plan (copy).xlsx' }));
     expect(outcome).toEqual({ kind: 'saved', handle: target.handle, lastModified: 7, same: false });
     expect(target.written).toEqual([bytes]);
+  });
+
+  it("a workbook that can't be made: no picker, so the browser empties no file", async () => {
+    const open = fakeHandle('plan.xlsx');
+    const show = picker(async () => open.handle);
+    const error = new Error('odd workbook');
+    const build = () => Promise.reject(error);
+    expect(await saveAs('plan.xlsx', build, open.handle)).toEqual({ kind: 'buildFailed', error });
+    expect(show).not.toHaveBeenCalled();
+    expect((await saveAs('plan.xlsx', async () => bytes)).kind).toBe('saved'); // the next one works
   });
 
   it('picking the open file → still written (Chromium has already emptied it), flagged same', async () => {
@@ -65,7 +81,7 @@ describe('saveAs', () => {
     const show = picker(() => new Promise((resolve) => (pick = resolve)));
     const first = saveAs('plan.xlsx', async () => bytes);
     expect(await saveAs('plan.xlsx', async () => bytes)).toEqual({ kind: 'cancelled' });
-    expect(show).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1), 20_000);
     pick(target.handle);
     expect((await first).kind).toBe('saved');
   });

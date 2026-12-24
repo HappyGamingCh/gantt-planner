@@ -32,6 +32,7 @@
   border-bottom: 1px solid var(--border);
   cursor: default;
   user-select: none;
+  touch-action: pan-x pinch-zoom; /* a finger held on a row and moved up or down drags it (the grid itself only pans sideways) */
 }
 
 /* Row hover is RowHover's (src/ui/main): one rule for the row in both panes, held while a bar is dragged. */
@@ -166,6 +167,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: var(--lh-ui);
+}
+
+/* Predecessors and Successors: a list longer than its column says so (columns.tsx LinksText). */
+.links-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .late-dot {
@@ -334,7 +342,7 @@
   color: var(--text-3);
 }
 
-.grid-row.row-cancelled .task-name:not(.task-summary) {
+.grid-row.row-cancelled [data-col='task'] .task-name:not(.task-summary) {
   text-decoration: line-through;
 }
 
@@ -391,9 +399,15 @@
   outline: none;
 }
 
-.grid:focus-visible:not(:has(.cell-active)) {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+/* On the grid's pane (--grid-pane: MainView), above its sticky cells: the grid itself reaches further than can be seen. */
+.workspace:has(.grid:focus-visible):not(:has(.cell-active))::before {
+  content: '';
+  position: absolute;
+  z-index: 3;
+  inset: 0 auto 0 0;
+  width: var(--grid-pane);
+  border: 2px solid var(--focus);
+  pointer-events: none;
 }
 
 .cell {
@@ -411,6 +425,12 @@
 
 .grid-row.selected .cell-active:first-child {
   box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Grey while the keyboard is elsewhere, on the Task column's handle too: the arrows don't move it, and Delete deletes
+   the selected task (§7.12). */
+.grid:not(:focus) .cell-active:not(.cell-editing) {
+  box-shadow: inset 0 0 0 2px var(--idle);
 }
 
 .cell-locked {
@@ -463,7 +483,8 @@
   padding-right: var(--sp-1);
 }
 
-/* Remarks: one line like an input; with line breaks it grows down over the rows below (up to 6 lines). */
+/* Remarks: one line like an input; with line breaks it grows down over the rows below, up to 6 lines and then scrolls;
+   up over the rows above where there is no room below (CellEditor.tsx). */
 .cell-textarea {
   position: absolute;
   top: 0;
@@ -471,10 +492,15 @@
   height: auto;
   min-height: 100%;
   padding-block: calc((var(--row-h) - 22px) / 2); /* 18 px line + 2 × 2 px border, centred like an input */
-  overflow: hidden;
+  overflow: hidden auto;
   font-family: inherit;
   line-height: 18px;
   resize: none;
+}
+
+.cell-textarea-up {
+  top: auto;
+  bottom: 0;
 }
 
 .cell-hint,
@@ -629,7 +655,6 @@
 /* A chosen name in the editor: grey tag, no swatch, with its × */
 .tag-edit {
   gap: 2px;
-  max-width: none;
   padding: 0 2px 0 6px;
   border-color: var(--border);
   background: var(--surface-2);

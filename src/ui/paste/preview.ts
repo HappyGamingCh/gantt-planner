@@ -5,8 +5,9 @@ import { hoursPerDayOf } from '../../engine/hours';
 import { parsePredecessors } from '../../engine/links';
 import type { Plan } from '../../engine/types';
 import { isBlankCell } from '../../excel/clipboardText';
-import { dateOrder, type DateOrder, type OrderReading, type PastedDate } from '../../excel/pastedDates';
-import { dataRows, findHeading, guessColumns, headingCells, readRows, usedColumns, type ColumnUse, type Heading, type PastedRow, type PastedRows } from '../../excel/pastedTable';
+import { dateOrder, looksLikeDate, readDate, tableOrder, type DateOrder, type OrderReading, type PastedDate } from '../../excel/pastedDates';
+import { dataRows, findHeading, headingBands, headingCells, isPlanned, namesOf, PLANNED, usedColumns, type ColumnUse, type Heading } from '../../excel/pastedHeadings';
+import { guessColumns, readRows, rowNumber, type PastedRow, type PastedRows } from '../../excel/pastedTable';
 import { pasteContext } from '../../store/paste';
 import { addedRows, insideText, namesInPlan, type Added, type Now } from '../../store/pasteTasks';
 import { assigneeKey, assigneeNames, rowsOf, type Row } from '../../store/selectors';
@@ -20,15 +21,23 @@ export interface Choices {
   order: DateOrder | null;
   headed: boolean | null;
   majors: boolean | null;
-  columns: Readonly<Record<number, ColumnUse>>;
+  /** The columns set by hand, the latest one last. */
+  columns: readonly (readonly [column: number, use: ColumnUse])[];
 }
 
-export const AS_FOUND: Choices = { order: null, headed: null, majors: null, columns: {} };
+export const AS_FOUND: Choices = { order: null, headed: null, majors: null, columns: [] };
 
-/** A column set by hand; the one that had this use before is left without. */
-export function withUse(choices: Choices, column: number, use: ColumnUse): Choices {
-  const others = Object.entries(choices.columns).map(([c, u]) => [c, u === use ? '' : u] as const);
-  return { ...choices, columns: { ...Object.fromEntries(others), [column]: use } };
+/** A column set by hand. */
+export const withUse = (choices: Choices, column: number, use: ColumnUse): Choices => ({ ...choices, columns: [...choices.columns.filter(([c]) => c !== column), [column, use]] });
+
+/**
+ * The uses set by hand of the columns `shown`: of two with the same one the latest has it. The other gets it back when
+ * that one is changed again, so the arrow keys can run through a drop-down without clearing the others.
+ */
+function setByHand({ columns }: Choices, shown: readonly number[]): Map<number, ColumnUse> {
+  const byHand = new Map<number, ColumnUse>();
+  for (const [c, use] of [...columns].reverse()) if (shown.includes(c)) byHand.set(c, [...byHand.values()].includes(use) ? '' : use);
+  return byHand;
 }
 
 /**
@@ -73,24 +82,13 @@ interface Pair {
 
 export function previewOf(now: Now, file: FileSession | null, rows: readonly string[][], choices: Choices): Preview {
   const { plan } = now;
-  const found = dateOrder(rows.flat(), plan.project.projectStart);
-  const reading = { ...found, order: choices.order ?? found.order };
-  const ctx = pasteContext(plan, file, reading.order);
-
-  const names = findHeading(rows, ctx);
-  const first = rows.findIndex((r) => r.some((v) => !isBlankCell(v)));
-  const heading = names ?? { first, last: first };
-  const headed = choices.headed ?? names !== undefined;
-  const used = headed ? heading : undefined;
-
-  const shown = usedColumns(rows, used);
-  const byHand = new Map(shown.flatMap((c) => (choices.columns[c] === undefined ? [] : [[c, choices.columns[c]] as const])));
-  const taken = new Set(byHand.values());
-  const uses = guessColumns(rows, used, ctx).map((use, c): ColumnUse => byHand.get(c) ?? (taken.has(use) ? '' : use));
+  const { reading, ctx, heading, headed, used, shown, uses, byHand } = readColumns(plan, file, rows, choices);
   const read = readRows(rows, used, uses, ctx, choices.majors ?? undefined);
 
   const headings = headingCells(rows, used);
-  const view = { reading, heading, headed, majors: choices.majors ?? read.headingFirst, columns: shown.map((index) => ({ index, name: headings[index]!, use: uses[index]! })), read };
+  const bands = headingBands(rows, used);
+  const nameOf = (c: number) => (bands[c] ? `${bands[c]} · ${headings[c]}` : headings[c]!);
+  const view = { reading, heading, headed, majors: choices.majors ?? read.headingFirst, columns: shown.map((index) => ({ index, name: nameOf(index), use: uses[index]! })), read };
   if (read.rows.length === 0) {
     const lines = dataRows(rows, used).map((r): PreviewLine => ({ cells: shown.map((c) => ({ text: oneLine(r[c] ?? ''), tone: 'unused' })), major: false, indent: 0 }));
     const text = uses.includes('name')
@@ -103,6 +101,19 @@ export function previewOf(now: Now, file: FileSession | null, rows: readonly str
   const { plan: after, result } = settle(added.plan);
   const byId = new Map(rowsOf(after, result).map((row) => [row.task.id, row]));
   const pairs = read.rows.map((pasted, i): Pair => ({ pasted, row: byId.get(added.ids[i]!)! }));
+
+  // A Start, Finish or Duration nobody can read, or dates under a name the app doesn't take, or under none: grey in the
+  // table, they are easily thought to be used. Nothing to say once two of the three place the tasks.
+  const isLost = (c: number) => {
+    const names = namesOf(headings[c]!);
+    const numbers = read.rows.map((r) => r.cells[c] ?? '').filter((text) => /[\d\u0e50-\u0e59#]/.test(text)); // not TBA
+    // Dates nobody can read are told from sizes (3/4, 1/2, 6) by the whole column, and from numbers like 1-1 by a name for
+    // something else (No.).
+    const areUnread = names.length === 0 && numbers.length > 0 && numbers.every((text) => looksLikeDate(text) || /^#+$/.test(text.trim()));
+    return areUnread || numbers.some((text) => readDate(text, ctx.order, ctx.near)) || names.some(({ field }) => isPlanned(field) && !(uses as string[]).includes(field));
+  };
+  const lost = PLANNED.filter((field) => uses.includes(field)).length < 2 ? shown.filter((c) => uses[c] === '' && !byHand.has(c) && isLost(c)) : [];
+  const notUsed = lost.map((c) => `${oneLine(nameOf(c)) || `column ${shown.indexOf(c) + 1}`} (${oneLine(read.rows.map((r) => r.cells[c]).find((v) => !isBlankCell(v)) ?? '')} …)`);
   return {
     ...view,
     lines: pairs.map((pair) => ({
@@ -110,17 +121,43 @@ export function previewOf(now: Now, file: FileSession | null, rows: readonly str
       major: pair.row.r.summary !== undefined,
       indent: pair.row.r.level - added.place.level,
     })),
-    notes: notesOf(now.plan, after, added, pairs, uses, read),
+    notes: notesOf(now, after, added, pairs, uses, read, notUsed),
   };
+}
+
+/** The table's heading and what its columns are, read with the user's choices. */
+function readColumns(plan: Plan, file: FileSession | null, rows: readonly string[][], choices: Choices) {
+  const readAs = (order: DateOrder) => {
+    const ctx = pasteContext(plan, file, order);
+    const names = findHeading(rows, ctx);
+    const first = rows.findIndex((r) => r.some((v) => !isBlankCell(v)));
+    const heading = names ?? { first, last: first };
+    const headed = choices.headed ?? names !== undefined;
+    const used = headed ? heading : undefined;
+    const shown = usedColumns(rows, used);
+    const byHand = setByHand(choices, shown);
+    const taken = new Set(byHand.values());
+    const uses = guessColumns(rows, used, ctx).map((use, c): ColumnUse => byHand.get(c) ?? (taken.has(use) ? '' : use));
+    return { ctx, heading, headed, used, shown, uses, byHand };
+  };
+  // The order of day and month is that of the dates used: which columns have them is seen in either order.
+  const near = plan.project.projectStart;
+  const { used, uses } = readAs(dateOrder(rows.flat(), near).order);
+  const dates = dataRows(rows, used).flatMap((r) => r.filter((_, c) => uses[c] === 'plannedStart' || uses[c] === 'plannedFinish'));
+  const found = tableOrder(dates, rows.flat(), near);
+  const reading = { ...found, order: choices.order ?? found.order };
+  return { reading, ...readAs(reading.order) };
 }
 
 const oneLine = (text: string) => text.trim().replace(/\s*\n\s*/g, ' ');
 
-/** Fields a major task takes from its tasks (§5.12): what was copied there isn't used. */
-const CALCULATED: readonly ColumnUse[] = ['plannedStart', 'plannedDuration', 'plannedFinish'];
-const isUnreadable = ({ pasted, row }: Pair, c: number, use: ColumnUse) => pasted.unreadable.includes(c) && !(row.r.summary && CALCULATED.includes(use));
+/** A copied value that can't be read; what was copied for a major task's dates isn't used anyway (§5.12). */
+const isUnreadable = ({ pasted, row }: Pair, c: number, use: ColumnUse) => pasted.unreadable.includes(c) && !(row.r.summary && isPlanned(use));
 
 type End = 'start' | 'finish';
+
+/** A copied duration before it was rounded (0.2 of a day, 4.8 h), to two decimals. */
+const copiedDuration = ({ duration, unrounded }: PastedRow) => (duration === undefined || unrounded === undefined ? undefined : Math.round(unrounded * 100) / 100);
 
 /** Whether a task starts or finishes on another day, or at another hour, than the copied one. */
 function moved({ row: { r, time } }: Pair, end: End, pasted: PastedDate): boolean {
@@ -157,13 +194,14 @@ function cellOf(pair: Pair, c: number, use: ColumnUse, hoursPerDay: number | und
     case 'plannedDuration':
       return planned(
         cellText('duration', row),
-        pasted.duration,
+        copiedDuration(pasted),
         (n) => n !== row.r.plannedDuration,
         (n) => formatDays(n, unitOf(row.r)),
       );
     case 'level':
-      return { text: String(row.r.level), tone: pasted.level === undefined ? 'default' : undefined };
+      return isUnreadable(pair, c, use) ? { text: `${text} → ${row.r.level}`, tone: 'unreadable' } : { text: String(row.r.level), tone: pasted.level === undefined ? 'default' : undefined };
     case 'predecessors': {
+      if (isUnreadable(pair, c, use)) return { text, tone: 'unreadable' };
       const links = (s: string) => parsePredecessors(s, hoursPerDay).length;
       return { text, tone: links(pasted.predecessors) > links(row.task.predecessorsText) ? 'changed' : undefined };
     }
@@ -174,8 +212,9 @@ function cellOf(pair: Pair, c: number, use: ColumnUse, hoursPerDay: number | und
   }
 }
 
-/** The lines above the table, each only when it applies. */
-function notesOf(plan: Plan, after: Plan, added: Added, pairs: readonly Pair[], uses: readonly ColumnUse[], read: PastedRows): Note[] {
+/** The lines above the table, each only when it applies. `notUsed`: columns that may have been meant for the dates. */
+function notesOf(now: Now, after: Plan, added: Added, pairs: readonly Pair[], uses: readonly ColumnUse[], read: PastedRows, notUsed: readonly string[]): Note[] {
+  const { plan } = now;
   const notes: Note[] = [];
   const say = (text: string | false, tone: Note['tone'] = 'info') => text && notes.push({ tone, text });
   const plain = pairs.filter(({ row }) => !row.r.summary); // a major task takes its dates from its tasks
@@ -186,18 +225,26 @@ function notesOf(plan: Plan, after: Plan, added: Added, pairs: readonly Pair[], 
 
   const unreadable = pairs.flatMap((pair) => pair.pasted.unreadable.filter((c) => isUnreadable(pair, c, uses[c]!)).map((c) => ({ use: uses[c]!, text: pair.pasted.cells[c]!.trim() })));
   if (unreadable.length > 0) {
-    const planned = unreadable.some(({ use }) => CALCULATED.includes(use));
+    const planned = unreadable.some(({ use }) => isPlanned(use) || use === 'level');
     const hashes = unreadable.some(({ text }) => /^#+$/.test(text)) ? ' #### in Excel: the column is too narrow, or the date is negative.' : '';
     say(`${plural(unreadable.length, 'cell')} can't be read (red): ${planned ? 'the task gets the value after the arrow' : 'left blank'}.${hashes}`, 'error');
   }
 
-  const starts = plain.filter((pair) => pair.pasted.start && moved(pair, 'start', pair.pasted.start)).length;
-  say(starts > 0 && `${plural(starts, 'start')} will differ from Excel: links and non-working days set ${starts === 1 ? 'it' : 'them'}.`);
-  const finishes = plain.filter((pair) => {
-    const { start, finish, duration } = pair.pasted;
-    return finish && duration !== undefined && moved(pair, 'finish', finish) && !(start && moved(pair, 'start', start));
-  }).length;
-  say(finishes > 0 && `${finishes} ${finishes === 1 ? 'finish' : 'finishes'} will differ from Excel because Duration is used. Set Duration to Don't use to keep the dates.`, 'warning');
+  say(notUsed.length > 0 && `Not used: ${notUsed.join(', ')}.`, 'warning');
+
+  const byRule = hoursPerDayOf(plan.project.time) === undefined ? 'links and non-working days' : 'links, non-working days and working hours';
+  const differ = (count: number, one: string, many: string, why: string) => count > 0 && `${count} ${count === 1 ? one : many} will differ from Excel${why}`;
+  const isMoved = (pair: Pair, end: End) => pair.pasted[end] !== undefined && moved(pair, end, pair.pasted[end]);
+  const starts = plain.filter((pair) => isMoved(pair, 'start')).length;
+  say(differ(starts, 'start', 'starts', `: ${byRule} set ${starts === 1 ? 'it' : 'them'}.`));
+  const finishes = plain.filter((pair) => isMoved(pair, 'finish') && !isMoved(pair, 'start'));
+  const kept = finishes.length > 0 && uses.includes('plannedDuration') ? withoutDuration(now, read, finishes) : 0;
+  say(differ(kept, 'finish', 'finishes', " because Duration is used. Set Duration to Don't use to keep the dates."), 'warning');
+  const others = finishes.length - kept;
+  say(differ(others, 'finish', 'finishes', `: the start, ${byRule} set ${others === 1 ? 'it' : 'them'}.`));
+
+  const rounded = plain.filter(({ pasted }) => copiedDuration(pasted) !== pasted.duration).length;
+  say(rounded > 0 && `${plural(rounded, 'duration')} ${rounded === 1 ? 'is' : 'are'} rounded to ${hoursPerDayOf(plan.project.time) === undefined ? 'half days' : 'whole hours'}.`, 'warning');
 
   const known = new Set(assigneeNames(plan).map(assigneeKey));
   const people = assigneeNames(after).filter((name) => !known.has(assigneeKey(name)));
@@ -205,12 +252,31 @@ function notesOf(plan: Plan, after: Plan, added: Added, pairs: readonly Pair[], 
   const repeated = namesInPlan(plan, read.rows);
   say(repeated > 0 && `${repeated} of these names ${repeated === 1 ? 'is already in the plan: it' : 'are already in the plan: they'} will be added again.`, 'warning');
 
-  say(read.nameless > 0 && `${plural(read.nameless, 'row')} without a name ${read.nameless === 1 ? 'is' : 'are'} left out.`);
-  if (added.linksLeftOut > 0) {
-    const why = uses.includes('id') ? 'a link must name one task of the list, and no major task' : 'set the column with the row numbers to No. (for links)';
-    say(`${plural(added.linksLeftOut, 'link')} ${added.linksLeftOut === 1 ? 'is' : 'are'} left out: ${why}.`, 'warning');
-  }
+  say(read.nameless > 0 && `${plural(read.nameless, 'row')} without a task name ${read.nameless === 1 ? 'is' : 'are'} left out.`);
+  const leftOut = (links: number, why: string) => say(links > 0 && `${plural(links, 'link')} ${links === 1 ? 'is' : 'are'} left out: ${why}.`, 'warning');
+  const [unread, unmatched] = [added.linksUnread ?? 0, added.linksLeftOut - (added.linksUnread ?? 0)];
+  leftOut(unread, `${unread === 1 ? 'it' : 'they'} can't be read`);
+  if (unmatched > 0) leftOut(unmatched, whyUnmatched(now, read, uses, added));
   return notes;
+}
+
+/**
+ * Why links that can be read are left out. The advice to set No. only when a column on Don't use, or one of the plan's own,
+ * has the numbers some of them name: true advice, or none.
+ */
+function whyUnmatched(now: Now, read: PastedRows, uses: readonly ColumnUse[], { linksLeftOut }: Added): string {
+  if (uses.includes('id')) return 'a link must name one task of the list, and no major task';
+  const linkedBy = (c: number) => addedRows(now, read.rows.map((row) => ({ ...row, no: rowNumber(row.cells[c]) }))).linksLeftOut < linksLeftOut;
+  const isFree = (use: ColumnUse) => use === '' || use.startsWith('extra:');
+  return uses.some((use, c) => isFree(use) && linkedBy(c)) ? 'set the column with the row numbers to No. (for links)' : 'no column is set to No. (for links)';
+}
+
+/** How many of these finishes would be as copied with the Duration column on Don't use: true advice, or none. */
+function withoutDuration(now: Now, read: PastedRows, finishes: readonly Pair[]): number {
+  const added = addedRows(now, read.rows.map(({ duration: _duration, ...row }) => row));
+  const { plan, result } = settle(added.plan);
+  const byId = new Map(rowsOf(plan, result).map((row) => [row.task.id, row]));
+  return finishes.filter(({ pasted, row }) => !moved({ pasted, row: byId.get(row.task.id)! }, 'finish', pasted.finish!)).length;
 }
 
 const MOST_NAMES = 5;

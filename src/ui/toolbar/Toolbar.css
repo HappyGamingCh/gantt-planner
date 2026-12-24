@@ -89,6 +89,35 @@
   }
 }
 
+/* An hours plan has the Hour zoom too: in Plan mode every label needs 1266px beside a count of ten filters, and below 1011px
+   the gaps shrink. */
+@media (max-width: 1266px) {
+  .toolbar-hours.toolbar-plan .toolbar-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .toolbar-hours.toolbar-plan .btn:has(> .toolbar-label) {
+    min-width: 32px;
+    padding: 0 var(--sp-2);
+  }
+}
+
+@media (max-width: 1010px) {
+  .toolbar-hours.toolbar-plan {
+    gap: 2px;
+    padding-inline: var(--sp-2);
+  }
+
+  .toolbar-hours.toolbar-plan .toolbar-divider {
+    margin: 0 var(--sp-1);
+  }
+}
+
 /* Search: an outlined field (skin from controls.css) with the icon and a "/" key hint inside */
 .search {
   display: flex;

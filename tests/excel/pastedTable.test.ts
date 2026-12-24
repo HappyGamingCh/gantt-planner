@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { createCalendar } from '../../src/engine/calendar';
 import { parseTable, tableText } from '../../src/excel/clipboardText';
 import { dateOrder, type PastedDate } from '../../src/excel/pastedDates';
-import { findHeading, guessColumns, hasText, headingCells, namesOf, readDuration, readRows, unitOfHeading, usedColumns, type ColumnUse, type PasteContext, type PastedRow } from '../../src/excel/pastedTable';
+import { findHeading, headingBands, headingCells, namesOf, readDuration, unitOfHeading, usedColumns, type ColumnUse, type PasteContext } from '../../src/excel/pastedHeadings';
+import { guessColumns, hasText, readRows, type PastedRow } from '../../src/excel/pastedTable';
 
 // Made-up tables as Excel puts them on the clipboard: `|` between cells, `\\n` a line break inside one.
 const cellsOf = (text: string) =>
@@ -801,6 +803,242 @@ const CASES: Case[] = [
     ],
     headings: 1, headingFirst: true, ask: true,
   },
+  {
+    what: 'names in two languages in one cell',
+    text: `
+      No. / ลำดับ | Activity\\nกิจกรรม | Responsible / ผู้รับผิดชอบ | Start / เริ่ม | Finish / เสร็จ
+      1 | Leak test | Crew B | 02-Nov-26 | 03-Nov-26
+      2 | Dry out | Crew C | 04-Nov-26 | 04-Nov-26`,
+    rows: ['Leak test #1 @Crew B from 2026-11-02 to 2026-11-03', 'Dry out #2 @Crew C from 2026-11-04 to 2026-11-04'],
+  },
+  {
+    what: 'เริ่ม and เสร็จ: the finish is not lost',
+    text: `
+      ลำดับ | กิจกรรม | ผู้รับผิดชอบ | เริ่ม | เสร็จ
+      1 | ติดตั้งนั่งร้าน | ทีม ก | 2 พ.ย. 69 | 4 พ.ย. 69
+      2 | เปิดแมนเวย์ | ทีม ข | 5 พ.ย. 69 | 5 พ.ย. 69`,
+    rows: ['ติดตั้งนั่งร้าน #1 @ทีม ก from 2026-11-02 to 2026-11-04', 'เปิดแมนเวย์ #2 @ทีม ข from 2026-11-05 to 2026-11-05'],
+  },
+  {
+    what: 'dates nobody can read: red under Start and Finish, not two columns left out unseen',
+    text: `
+      No. | Activity | Responsible | Start | Finish
+      1 | Leak test | Crew B | 2/11 | 3/11
+      2 | Dry out | Crew B | Mon-02-Nov-26 | Nov 4`,
+    rows: ['Leak test #1 @Crew B ?2/11 ?3/11', 'Dry out #2 @Crew B ?Mon-02-Nov-26 ?Nov 4'],
+  },
+  {
+    what: 'names over values that say something else: still the names',
+    text: `
+      Activity | Start | Finish
+      Leak test | Day 1 | Day 2
+      Dry out | 08:00 | 10:00`,
+    rows: ['Leak test', 'Dry out'],
+  },
+  {
+    what: '#### among other texts under Start',
+    text: `
+      Activity | Start | Days
+      Leak test | ######## | 1
+      Dry out | TBA | 2`,
+    rows: ['Leak test for 1 ?########', 'Dry out for 2 ?TBA'],
+  },
+  {
+    what: 'a date with a time in October, and a Thai time with a dot',
+    text: `
+      Activity | Start | Finish
+      Leak test | 1-Oct 08:00 | 1-Oct 12:00
+      Dry out | 2 ต.ค. 69 08.00 น. | 2 ต.ค. 69 17.00 น.`,
+    with: { near: '2026-10-01' },
+    rows: ['Leak test from 2026-10-01 8h to 2026-10-01 12h', 'Dry out from 2026-10-02 8h to 2026-10-02 17h'],
+  },
+  {
+    what: 'Actual before Plan: the planned pair is the plan',
+    text: `
+       |  | Actual |  | Plan |
+      No. | Activity | Start | Finish | Start | Finish
+      1 | Leak test | 03-Nov-26 | 05-Nov-26 | 02-Nov-26 | 03-Nov-26
+      2 | Dry out | 06-Nov-26 | 07-Nov-26 | 04-Nov-26 | 05-Nov-26`,
+    rows: ['Leak test #1 from 2026-11-02 to 2026-11-03', 'Dry out #2 from 2026-11-04 to 2026-11-05'],
+  },
+  {
+    what: 'one planned and one actual date: the actual one is no finish',
+    text: `
+      Activity | Plan Date | Actual Date
+      Leak test | 02-Nov-26 | 04-Nov-26
+      Dry out | 05-Nov-26 |`,
+    rows: ['Leak test from 2026-11-02', 'Dry out from 2026-11-05'],
+  },
+  {
+    what: 'a title with the word Actual right above the names',
+    text: `
+      Actual work plan of pump 1 |  |  |
+      No. | Activity | Start | Finish
+      1 | Leak test | 02-Nov-26 | 03-Nov-26`,
+    rows: ['Leak test #1 from 2026-11-02 to 2026-11-03'],
+  },
+  {
+    what: 'a first task called Start, by Contractor, is no second row of names',
+    text: `
+      No. | Activity | Responsible | Start | Days
+      1 | Start | Contractor | 02-Nov-26 | 0
+      2 | Leak test | Crew B | 02-Nov-26 | 3`,
+    rows: ['Start #1 @Contractor from 2026-11-02 for 0', 'Leak test #2 @Crew B from 2026-11-02 for 3'],
+  },
+  {
+    what: 'a total and a note under outline numbers: the outline stays, the note is at the top',
+    text: `
+      No. | Activity | Days | Start
+      1 | Preparation | 3 | 02-Nov-26
+      1.1 | Erect scaffolding | 2 | 02-Nov-26
+      1.2 | Open manway | 1 | 04-Nov-26
+      2 | Clean | 3 | 05-Nov-26
+      2.1 | Clean inside | 3 | 05-Nov-26
+      Total |  | 6 |
+      Note: weather may change |  |  |`,
+    rows: [
+      'Preparation L1 from 2026-11-02 for 3',
+      'Erect scaffolding L2 from 2026-11-02 for 2',
+      'Open manway L2 from 2026-11-04 for 1',
+      'Clean L1 from 2026-11-05 for 3',
+      'Clean inside L2 from 2026-11-05 for 3',
+      'Note: weather may change L1',
+    ],
+    nameless: 1,
+  },
+  {
+    what: 'titles merged over outline numbers that start again: each title has its outline',
+    text: `
+      No. | Activity | Start | Finish
+      PUMP 1 |  |  |
+      1 | Preparation |  |
+      1.1 | Erect scaffolding | 02-Nov-26 | 03-Nov-26
+      2 | Clean | 05-Nov-26 | 07-Nov-26
+      PUMP 2 |  |  |
+      1 | Preparation |  |
+      1.1 | Erect scaffolding | 08-Nov-26 | 09-Nov-26`,
+    rows: [
+      'PUMP 1 L1',
+      'Preparation L2',
+      'Erect scaffolding L3 from 2026-11-02 to 2026-11-03',
+      'Clean L2 from 2026-11-05 to 2026-11-07',
+      'PUMP 2 L1',
+      'Preparation L2',
+      'Erect scaffolding L3 from 2026-11-08 to 2026-11-09',
+    ],
+  },
+  {
+    what: 'titles over 1.1, 1.2, 2.1: they are the 1 and the 2',
+    text: `
+      No. | Activity | Start | Finish
+      A. PREPARATION |  |  |
+      1.1 | Erect scaffolding | 02-Nov-26 | 03-Nov-26
+      1.2 | Open manway | 04-Nov-26 | 04-Nov-26
+      B. WORK |  |  |
+      2.1 | Clean | 05-Nov-26 | 07-Nov-26`,
+    rows: [
+      'A. PREPARATION L1',
+      'Erect scaffolding L2 from 2026-11-02 to 2026-11-03',
+      'Open manway L2 from 2026-11-04 to 2026-11-04',
+      'B. WORK L1',
+      'Clean L2 from 2026-11-05 to 2026-11-07',
+    ],
+  },
+  {
+    what: 'section letters over outline numbers',
+    text: `
+      No. | Activity | Days
+      A | PREPARATION |
+      1 | Scaffolding | 3
+      1.1 | Erect inside | 2
+      1.2 | Erect outside | 1
+      B. | WORK | 6
+      1 | Clean | 3`,
+    rows: ['PREPARATION L1', 'Scaffolding L2 for 3', 'Erect inside L3 for 2', 'Erect outside L3 for 1', 'WORK L1 for 6', 'Clean L2 for 3'],
+  },
+  {
+    what: 'names without a number over outline numbers: major tasks, when the user says so',
+    text: `
+      No. | Activity | Days
+       | PUMP 1 |
+      1 | Preparation | 3
+      1.1 | Erect scaffolding | 2
+       | Gas test | 1
+      2 | Clean | 3
+       | PUMP 2 |
+      1 | Preparation | 2`,
+    rows: ['PUMP 1 L1', 'Preparation L2 for 3', 'Erect scaffolding L3 for 2', 'Gas test L3 for 1', 'Clean L2 for 3', 'PUMP 2 L1', 'Preparation L2 for 2'],
+    headings: 2, headingFirst: true,
+  },
+  {
+    what: 'a number put in later (1.2a), and a remark in the No. column',
+    text: `
+      No. | Activity | Days
+      1 | Preparation | 3
+      1.1 | Erect scaffolding | 2
+      1.2a | Gas test | 1
+      2 | Clean | 3
+      Remark | Dates may change |`,
+    rows: ['Preparation L1 for 3', 'Erect scaffolding L2 for 2', 'Gas test L2 for 1', 'Clean L1 for 3', 'Dates may change L1 ?Remark'],
+  },
+  {
+    what: 'Primavera: bands with their own dates are the major tasks',
+    text: `
+      Activity ID | Activity Name | Original Duration | Start | Finish
+      Pump 1 overhaul |  | 6 | 02-Nov-26 | 07-Nov-26
+      A1000 | Leak test | 2 | 02-Nov-26 | 03-Nov-26
+      A1010 | Dry out | 4 | 04-Nov-26 | 07-Nov-26
+      Subtotal |  | 6 |  |
+      Pump 2 overhaul |  | 2 | 08-Nov-26 | 09-Nov-26
+      A2000 | Box up | 2 | 08-Nov-26 | 09-Nov-26`,
+    rows: [
+      'Pump 1 overhaul L1 from 2026-11-02 to 2026-11-07 for 6',
+      'Leak test L2 from 2026-11-02 to 2026-11-03 for 2',
+      'Dry out L2 from 2026-11-04 to 2026-11-07 for 4',
+      'Pump 2 overhaul L1 from 2026-11-08 to 2026-11-09 for 2',
+      'Box up L2 from 2026-11-08 to 2026-11-09 for 2',
+    ],
+    nameless: 1, headings: 2, headingFirst: true,
+  },
+  {
+    what: 'no header: amounts are no task names',
+    text: `
+      Leak test | 1,250.00
+      Dry out | 12,500.00`,
+    rows: ['Leak test', 'Dry out'],
+  },
+  {
+    what: 'no header: a company of the plan is no task name',
+    text: `
+      1 | Leak test | North Side Maintenance Co., Ltd. | 02-Nov-26
+      2 | Dry out | North Side Maintenance Co., Ltd. | 04-Nov-26`,
+    with: { people: ['North Side Maintenance Co., Ltd.'] },
+    rows: ['Leak test from 2026-11-02', 'Dry out from 2026-11-04'],
+  },
+  {
+    what: 'units of MS Project after a name, and a crew that has brackets in its own',
+    text: `
+      Task Name | Duration | Resource Names
+      Leak test | 2 days | Crew A[2]
+      Dry out | 1 day | Crew A[50%],Crew B [night]`,
+    rows: ['Leak test @Crew A for 2', 'Dry out @Crew A+Crew B [night] for 1'],
+  },
+  {
+    what: 'a unit the app does not have: its numbers can not be read',
+    text: `
+      Activity | Duration (weeks)
+      Leak test | 2
+      Dry out | 3 days`,
+    rows: ['Leak test ?2', 'Dry out for 3'],
+  },
+  {
+    what: 'elevations with a comma under From and To are no dates',
+    text: `
+      Activity | From | To | Days
+      Fill | 1,250 | 2,500 | 1
+      Drain | 2,500 | 1,250 | 2`,
+    rows: ['Fill for 1', 'Drain for 2'],
+  },
 ];
 
 describe('a table copied from Excel (SPEC §7.15)', () => {
@@ -830,6 +1068,61 @@ describe('a table copied from Excel (SPEC §7.15)', () => {
     );
     expect(uses).toEqual(['name', 'extra:Area', 'extra:tag', 'extra:Cost ']);
     expect(rows.map((r) => r.extra)).toEqual([{ Area: '007', tag: 12, 'Cost ': -3.5 }, { Area: 'North', tag: '1e3' }]);
+  });
+
+  it('keeps a value of the plan’s own columns whole: a number only when nothing of it is lost, or in a column of numbers', () => {
+    const text = `
+      Activity | Section | Cost
+      Leak test | 1.10 | 1,250
+      Dry out | 12345678901234567890 | 12,000.50
+      Box up | 1.9 | 1.10
+      Clean | 1,25 | 50%`;
+    const values = (numberColumns: string[]) => read(text, { ownColumns: ['Section', 'Cost'], numberColumns: new Set(numberColumns) }).rows.map((r) => [r.extra.Section, r.extra.Cost]);
+    expect(values(['Cost'])).toEqual([['1.10', 1250], ['12345678901234567890', 12000.5], [1.9, 1.1], ['1,25', '50%']]);
+    expect(values([])).toEqual([['1.10', 1250], ['12345678901234567890', '12,000.50'], [1.9, '1.10'], ['1,25', '50%']]);
+  });
+
+  it('gives a heading to the plan’s own column of that name before any name known only here, except Task', () => {
+    const own = ['Contractor', 'Hours', 'Note', 'WBS', 'Description'];
+    const { uses, rows } = read(
+      `
+      WBS | Activity | Contractor | Start | Days | Hours | Note
+      1 | Preparation | ACME | 02-Nov-26 | 2 | 16 | hot work
+      1.1 | Leak test | ACME | 02-Nov-26 | 2 | 16 |`,
+      { ownColumns: own },
+    );
+    expect(uses).toEqual(['level', 'name', 'extra:Contractor', 'plannedStart', 'plannedDuration', 'extra:Hours', 'extra:Note']); // outline numbers stay the Level
+    expect(rows[0]).toMatchObject({ level: 1, assigned: [], duration: 2, remarks: '', extra: { Contractor: 'ACME', Hours: 16, Note: 'hot work' } });
+    expect(read(`
+      Step | Description | Days
+      1 | Leak test | 1`, { ownColumns: own }).uses).toEqual(['id', 'name', 'plannedDuration']);
+  });
+
+  it('keeps a duration as it was written beside the rounded one', () => {
+    const amounts = (given: Partial<PasteContext> = {}) =>
+      read(`
+      Activity | Days
+      Leak test | 0.2
+      Dry out | 1.3
+      Box up | 2`, given).rows.map((r) => [r.unrounded, r.duration]);
+    expect(amounts()).toEqual([[0.2, 0], [1.3, 1.5], [2, 2]]);
+    expect(amounts({ hoursPerDay: 8 })).toEqual([[1.6, 2], [10.4, 10], [16, 16]]);
+  });
+
+  it('knows the word over Start and Finish: Plan or Actual, never a title', () => {
+    const bandsOf = (text: string) => {
+      const rows = pasted(text);
+      return headingBands(rows, findHeading(rows, { near: '2026-11-02', order: 'dmy', people: [], ownColumns: [] }));
+    };
+    expect(bandsOf(`
+      Shutdown list |  |  |  |  |
+      No. | Activity | Plan |  | Actual |
+       |  | Start | Finish | Start | Finish
+      1 | Leak test | 02-Nov-26 | 03-Nov-26 | 02-Nov-26 |`)).toEqual(['', '', 'Plan', 'Plan', 'Actual', 'Actual']);
+    expect(bandsOf(`
+      Shutdown list |  |
+      Activity | Start | Days
+      Leak test | 02-Nov-26 | 1`)).toEqual(['', '', '']);
   });
 
   it('sets progress and actual dates aside: a pasted task starts as a new one', () => {
@@ -868,6 +1161,58 @@ describe('a table copied from Excel (SPEC §7.15)', () => {
     expect(links).toEqual(['', '1FS+2d', '1SS-1d; 2FF+3h, 2']);
   });
 
+  it('gives a lag without a unit that of the durations’ heading, also when they aren’t used', () => {
+    const rowsOf = (duration: string) => pasted(`ID | Activity | ${duration} | Predecessors
+      1 | Leak test | 2 |
+      2 | Dry out | 1 | 1FS+2
+      3 | Box up | 1 | 1SS-1.5, 2 FF + 3; 2SS+1h
+      4 | Start up | 1 | 3FS+0, 2`);
+    const links = (duration: string, use: ColumnUse = 'plannedDuration') =>
+      readRows(rowsOf(duration), { first: 0, last: 0 }, ['id', 'name', use, 'predecessors'], { near: '2026-11-02', order: 'dmy', hoursPerDay: 8, people: [], ownColumns: [] }).rows.map((r) => r.predecessors);
+    expect(links('Duration (d)')).toEqual(['', '1FS+2d', '1SS-1.5d, 2 FF + 3d; 2SS+1h', '3FS+0, 2']);
+    expect(links('Hours')).toEqual(['', '1FS+2h', '1SS-1.5h, 2 FF + 3h; 2SS+1h', '3FS+0, 2']);
+    expect(links('Days', '')).toEqual(links('Duration (d)'));
+    expect(links('Duration')).toEqual(['', '1FS+2', '1SS-1.5, 2 FF + 3; 2SS+1h', '3FS+0, 2']);
+  });
+
+  it('takes numbers left of Task for its Level only when they run on like an outline, or their heading says so', () => {
+    const useOf = (heading: string, ...numbers: string[]) => read(`${heading} | Activity | Start\n${numbers.map((n, i) => `${n} | Step ${'ABCDEFGH'[i]} | 0${i + 2}-Nov-26`).join('\n')}`).uses[0];
+    expect(useOf('Size (in)', '6', '2.5', '8', '1.5', '4')).toBe('');
+    expect(useOf('Size (in)', '1.5', '2', '2.5', '3', '4', '6', '8')).toBe(''); // sorted
+    expect(useOf('Weight (t)', '12', '3.5', '25', '0.8')).toBe('');
+    expect(useOf('Man-days', '4', '1.5', '6')).toBe('');
+    expect(useOf('Man-days', '1.5', '2', '2.1', '2', '1.5', '1')).toBe(''); // the very next one, but up and down
+    for (const times of [['08.00', '09.00', '10.00', '11.30'], ['8.00', '9.00', '10.00', '11.30'], ['8', '8.3', '9', '9.3', '10']]) expect(useOf('เวลา', ...times), times.join()).toBe('');
+    expect(useOf('Ref', '2.3', '2.4', '3', '3.1', '3.2')).toBe('level'); // from the middle of a list
+    expect(useOf('Ref', '1', '1.1', '1.1a', '1.1b', '2')).toBe('level'); // two put in later
+    expect(useOf('Ref', '01', '01.01', '01.02', '02', '02.01')).toBe('level');
+    expect(useOf('Ref', '1', '1.1', '1', '1.1', '1', '1.1')).toBe('level'); // short lists, one below the other
+    expect(useOf('Ref', '1', '1.3', '2', '2.2', '2.3', '4', '4.2')).toBe('level'); // one crew's rows
+    expect(useOf('Ref', 'A', '1.3', 'B', '2.2', '2.6')).toBe('level'); // the same under letters
+    expect(useOf('No.', '1', '1.2', '1.4', '1.7', '2', '2.3')).toBe('level'); // and where nothing runs on
+  });
+
+  it('takes dates with dots left of Task for its Start, never for outline numbers', () => {
+    const { uses, rows } = read('02.11.2026 | Leak test\n03.11.2026 | Dry out\n04.11.2026 | Box up');
+    expect(uses).toEqual(['plannedStart', 'name']);
+    expect(rows.map((r) => r.start?.date)).toEqual(['2026-11-02', '2026-11-03', '2026-11-04']);
+  });
+
+  it('leaves out a total under Task, unless it has a date', () => {
+    const withLast = (row: string) => read(`
+      Activity | Start | Finish | Days
+      Leak test | 02-Nov-26 | 03-Nov-26 | 2
+      Dry out | 04-Nov-26 | 04-Nov-26 | 1
+      ${row}`);
+    const names = (row: string) => withLast(row).rows.map((r) => r.name);
+    for (const total of ['Total', 'TOTAL:', 'Sub-total', 'Grand Total', 'Total days', 'Sum', 'รวม', 'รวมทั้งสิ้น', 'รวมทั้งหมด', 'รวมจำนวนวัน']) {
+      expect(names(`${total} | | | 3`), total).toEqual(['Leak test', 'Dry out']);
+      expect(withLast(`${total} | | | 3`).nameless).toBe(1);
+    }
+    expect(names('Total | 02-Nov-26 | 04-Nov-26 | 3')).toEqual(['Leak test', 'Dry out', 'Total']);
+    for (const name of ['Total station survey', 'Sum up the findings', 'รวมท่อเข้าชุด']) expect(names(`${name} | | | 3`)).toContain(name);
+  });
+
   it('splits assignees, and leaves out a head count', () => {
     expect(read(`
       Activity | Resource Names
@@ -882,10 +1227,59 @@ describe('a table copied from Excel (SPEC §7.15)', () => {
     expect(hasText(pasted('Leak test | 02-11-26'), ctx)).toBe(true);
   });
 
+  it('has none in percentages and amounts either, but in codes', () => {
+    const ctx: PasteContext = { near: '2026-11-02', order: 'dmy', people: [], ownColumns: [] };
+    expect(hasText(pasted('50% | 05-Nov-26\n75% | 06-Nov-26\n100% | 07-Nov-26'), ctx)).toBe(false);
+    expect(hasText(pasted('1,250.00 | 05-Nov-26\n900.50 | 06-Nov-26'), ctx)).toBe(false);
+    expect(hasText(pasted('Cost | Start\n1,250.00 | 05-Nov-26\n12,900.50 | 06-Nov-26'), ctx)).toBe(false);
+    expect(hasText(pasted('3-101 | 05-Nov-26\n3-102 | 06-Nov-26'), ctx)).toBe(true);
+    expect(read('Leak test | Mon-02-Nov-26\nDry out | Wed-04-Nov-26').uses).toEqual(['name', '']); // no date the app reads, but no name
+  });
+
   it('gives no rows while no column is Task', () => {
     const rows = pasted('Leak test | 02-11-26\nDry out | 03-11-26');
     const none: ColumnUse[] = ['', 'plannedStart'];
     expect(readRows(rows, undefined, none, { near: '2026-11-02', order: 'dmy', people: [], ownColumns: [] })).toEqual({ rows: [], nameless: 0, headings: 0, headingFirst: false });
+  });
+
+  describe('no header: which numbers are the duration', () => {
+    const H8 = { unit: 'Hours', hoursPerDay: 8, workStart: 480, breakStart: 720, breakEnd: 780 } as const;
+    const inHours: Partial<PasteContext> = { hoursPerDay: 8, calendar: createCalendar([], [1, 2, 3, 4, 5, 6], H8) };
+    const inDays: Partial<PasteContext> = { calendar: createCalendar(['2026-11-05'], [1, 2, 3, 4, 5]) };
+
+    it('those that agree with all the days from Start to Finish, or with the days the plan works', () => {
+      const text = (...days: string[]) => `
+        Erect scaffolding | ${days[0]} | 02-Nov-26 | 11-Nov-26
+        Clean the column | ${days[1]} | 12-Nov-26 | 20-Nov-26
+        Mechanical completion | ${days[2]} | 20-Nov-26 | 20-Nov-26
+        Leak test | ${days[3]} | 23-Nov-26 | 23-Nov-26`;
+      for (const days of [['7 days', '7 days', '0 days', '0.5 days'], ['10', '9', '0', '1']]) {
+        const { uses, rows } = read(text(...days), inDays);
+        expect(uses).toEqual(['name', 'plannedDuration', 'plannedStart', 'plannedFinish']);
+        expect(rows.map((r) => r.duration)).toEqual(days.map(parseFloat));
+      }
+    });
+
+    it('never the rows’ own: in front of the tasks, all of them or those a filter left, or running on', () => {
+      const text = (numbers: number[], hours: string[]) => ['Isolate', 'Remove coupling', 'Lift the motor', 'Replace the seal'].map((name, i) => `${numbers[i]} | ${name} | 13-Nov-26 | 13-Nov-26${hours[i] ?? ''}`).join('\n');
+      for (const numbers of [[1, 2, 3, 4], [2, 3, 5, 6]]) {
+        expect(read(text(numbers, []), inHours).uses).toEqual(['', 'name', 'plannedStart', 'plannedFinish']);
+        expect(read(text(numbers, [' | 2', ' | 2', ' | 4', ' | 5']), inHours).uses).toEqual(['', 'name', 'plannedStart', 'plannedFinish', 'plannedDuration']);
+      }
+      expect(read('1 | Erect scaffolding | 13-Nov-26 | 13-Nov-26\n2 | Replace the seal | 14-Nov-26 | 15-Nov-26\n3 | Leak test | 16-Nov-26 | 16-Nov-26').uses[0]).toBe('');
+      expect(read('Isolate | 1 | 13-Nov-26 | 13-Nov-26\nLift the motor | 2 | 13-Nov-26 | 13-Nov-26\nLeak test | 3 | 13-Nov-26 | 13-Nov-26', inHours).uses[1]).toBe('');
+      expect(read('Isolate | 1 | 13-Nov-26 | 13-Nov-26\nLift the motor | 2 | 14-Nov-26 | 15-Nov-26').uses[1]).toBe('plannedDuration'); // two durations
+      expect(read('2 days | Lift the motor | 14-Nov-26 | 15-Nov-26\n0 days | Permit | 15-Nov-26 | 15-Nov-26').uses[0]).toBe('plannedDuration'); // in front, but with a unit
+      expect(read('Isolate | 1\nLift the motor | 2\nLeak test | 3').uses).toEqual(['name', 'plannedDuration']); // nothing else says how long
+    });
+
+    it('in an hours plan the hours, where the dates have times', () => {
+      const text = (...rows: string[]) => read(rows.join('\n'), inHours).uses.slice(1, 3);
+      // Men, then hours: both are less than a day.
+      expect(text('Isolate | 4 | 2 | 13-Nov-26 08:00 | 13-Nov-26 10:00', 'Lift the motor | 4 | 3 | 13-Nov-26 10:00 | 13-Nov-26 14:00', 'Leak test | 2 | 8 | 13-Nov-26 14:00 | 14-Nov-26 14:00')).toEqual(['', 'plannedDuration']);
+      // By the clock, into the night: the plan works until 17:00.
+      expect(text('Isolate | 6 | 2 | 13-Nov-26 18:00 | 14-Nov-26 0:00', 'Lift the motor | 9 | 2 | 14-Nov-26 0:00 | 14-Nov-26 09:00')).toEqual(['plannedDuration', '']);
+    });
   });
 
   it('shows the columns with something below the heading', () => {
@@ -906,12 +1300,26 @@ describe('column names and durations (SPEC §7.15)', () => {
     expect(namesOf('Work step')).toEqual([]);
   });
 
+  it('takes a name written in two languages, not two different names', () => {
+    const fields = (heading: string) => namesOf(heading).map((n) => n.field);
+    expect(['No. / ลำดับ', 'Responsible\nผู้รับผิดชอบ', 'Activity/กิจกรรม', 'Item / Description'].map(fields)).toEqual([['id'], ['assigned'], ['name'], ['name']]);
+    expect(['Start / Finish', 'Plan Start / Actual Start', 'Task / Equipment', '/', 'S/N'].map(fields)).toEqual([[], [], [], [], ['id']]);
+  });
+
   it('reads a duration’s unit from the cell, then from the heading', () => {
     expect(['Duration (hrs)', 'Hours', 'จำนวนชั่วโมง', 'ระยะเวลา (ชม.)'].map(unitOfHeading)).toEqual(['h', 'h', 'h', 'h']);
     expect(['Duration (days)', 'Days', 'จำนวนวัน', 'ระยะเวลา (วัน)'].map(unitOfHeading)).toEqual(['d', 'd', 'd', 'd']);
-    expect(['Duration', 'ระยะเวลา', 'Duration (plan)'].map(unitOfHeading)).toEqual([undefined, undefined, undefined]);
+    expect(['Duration (working days)', 'Duration (Work Day)', 'ระยะเวลา (วันทำงาน)', 'Working Days', 'No. of Days'].map(unitOfHeading)).toEqual(['d', 'd', 'd', 'd', 'd']);
+    expect(['Duration (weeks)', 'Duration (shift)', 'ระยะเวลา (นาที)', 'Duration (min.)'].map(unitOfHeading)).toEqual(['other', 'other', 'other', 'other']);
+    expect(['Duration', 'ระยะเวลา', 'Duration (plan)', 'Duration (incl. admin)', 'Duration (8 hr shift)'].map(unitOfHeading)).toEqual([undefined, undefined, undefined, undefined, undefined]);
     expect([readDuration('2 days'), readDuration('1,5'), readDuration('0.3'), readDuration('0')]).toEqual([2, 1.5, 0.5, 0]);
     expect([readDuration('2', 8, 'd'), readDuration('2 h', 8, 'd'), readDuration('2 days', 8), readDuration('2', 8)]).toEqual([16, 2, 16, 2]);
     expect([readDuration('16 hrs'), readDuration('16', undefined, 'h'), readDuration('1,200'), readDuration('-2'), readDuration('TBA'), readDuration('9999')]).toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  it('reads the units of a heading in the cell too, with a final dot, and a decimal comma before one', () => {
+    expect(['5 working days', '5 Work Days', '5 วันทำงาน', '5 วันทำการ', '5 days.', '5 days?', '1,5 days', '1,5d', '0,5 วัน'].map((text) => readDuration(text))).toEqual([5, 5, 5, 5, 5, 5, 1.5, 1.5, 0.5]);
+    expect(['3 hrs.', '3 hr.', '3 h.', '3 ชม.', '3 working hours', '3 ชั่วโมงทำงาน', '1,5 working days'].map((text) => readDuration(text, 8))).toEqual([3, 3, 3, 3, 3, 3, 12]);
+    expect(['3 hrs.', '2 weeks', '3 กะ', '1,200 days', '5 wd'].map((text) => readDuration(text))).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
 });

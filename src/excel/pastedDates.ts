@@ -38,24 +38,24 @@ function monthNamed(text: string): number | undefined {
 }
 const ENGLISH_MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 
-const THAI_DIGITS = /[\u0e50-\u0e59]/g;
-/** A time after the date: `8:00`, `08:00:00`, `1:30 PM`, `13:00 น.`. */
-const TIME = /[\sT]+(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?\s*(?:น\.?)?$/i;
+const withPlainDigits = (text: string) => text.replace(/[\u0e50-\u0e59]/g, (c) => String(c.charCodeAt(0) - 0x0e50));
+/** A time after the date: `8:00`, `08:00:00`, `1:30 PM`, `13:00 น.`, `13.00 น.`. */
+const TIME = /\s(\d{1,2})(?::(\d{2})(?::\d{2})?\s*([ap]m)?\s*(?:น\.?)?|\.(\d{2})\s*น\.?)$/i;
 /** Primavera's marks after a date: `A` an actual date, `*` a constrained one. */
 const MARK = /\s*(?:\*|\sA)$/;
 /** A weekday before the date: `Mon 2/11/26`, `Monday, 2 November`, `จ. 2 พ.ย.`, `วันจันทร์ที่ 2 พ.ย.`. */
 const WEEKDAY = /^([a-z]+|[\u0e01-\u0e4e.]+)[.\s,]+(?=[\da-z])/i;
 
 function written(text: string): Written | undefined {
-  let s = text
-    .replace(THAI_DIGITS, (c) => String(c.charCodeAt(0) - 0x0e50))
+  let s = withPlainDigits(text)
     .replace(/\s+/g, ' ') // Excel's no-break spaces too
     .trim()
-    .replace(MARK, '');
+    .replace(MARK, '')
+    .replace(/(\d)T(?=\d)/i, '$1 '); // 2026-11-02T08:00
   const clock = TIME.exec(s);
   let time: number | undefined;
   if (clock) {
-    const [hour, minute, half] = [Number(clock[1]), Number(clock[2]), clock[3]?.toLowerCase()];
+    const [hour, minute, half] = [Number(clock[1]), Number(clock[2] ?? clock[4]), clock[3]?.toLowerCase()];
     if (minute > 59 || hour > (half ? 12 : 23)) return undefined;
     time = (half ? (hour % 12) + (half === 'pm' ? 12 : 0) : hour) * 60 + minute || undefined;
     s = s.slice(0, clock.index);
@@ -75,6 +75,20 @@ function written(text: string): Written | undefined {
   m = /^([a-z]{3,9})[-/. ]+(\d{1,2})[-/, ]+(\d{4}|\d{2})$/i.exec(s);
   month = m ? monthNamed(m[1]!) : undefined;
   return m && month !== undefined ? { kind: 'date', day: Number(m[2]), month, year: m[3], time } : undefined;
+}
+
+/**
+ * Whether a text is meant as a date though it may not be readable as one: only numbers and the names of months and
+ * weekdays, with a month's name or numbers between `-` `/` or two dots (`2/11`, `Nov 2`, `Mon-02-Nov-26`, `02.11.26`).
+ * A number of three digits (`SEP-101`) or an inch mark (`3/4"`) is in none.
+ */
+export function looksLikeDate(text: string): boolean {
+  const plain = withPlainDigits(text);
+  const names = plain.match(/[a-z]+|[\u0e01-\u0e4e.]*[\u0e01-\u0e4e][\u0e01-\u0e4e.]*/gi) ?? [];
+  const isMonth = (word: string) => monthNamed(word) !== undefined;
+  const isDay = (word: string) => weekdayNamed(word.toLowerCase().replace(/\./g, '')) !== undefined;
+  if (!/\d/.test(plain) || /(^|\D)\d{3}(\D|$)|["”″]/.test(plain) || !names.every((w) => isMonth(w) || isDay(w) || /^([ap]m|น\.?)$/i.test(w))) return false;
+  return names.some(isMonth) || /^\D*\d{1,2}([-/]\d{1,2}(?!\d)|\.\d{1,2}\.\d{2})/.test(plain);
 }
 
 /** Four digits as they are, or Buddhist-era; two digits 20yy or 25yy − 543, whichever is nearer the plan's year. */
@@ -149,3 +163,21 @@ export function dateOrder(cells: readonly string[], near: ISODate): OrderReading
   };
 }
 
+/** How a three-number date is written: its mark, and the length of its year. */
+const shapeOf = (text: string) => {
+  const m = /^\D*\d{1,2}([-/.])\d{1,2}\1(\d{4}|\d{2})(?!\d)/.exec(text.trim());
+  return m ? `${m[1]}${m[2]!.length}` : undefined;
+};
+
+/**
+ * The order of a table's dates: that of its Start and Finish (`dates`). While those read both ways, other cells written
+ * like them say which comes first (a delivery date does; a code 1-13-01 beside 02/11/2026 doesn't), and the user is
+ * still asked: they may be codes after all.
+ */
+export function tableOrder(dates: readonly string[], cells: readonly string[], near: ISODate): OrderReading {
+  if (dates.length === 0) return dateOrder(cells, near);
+  const own = dateOrder(dates, near);
+  if (!own.ask) return own;
+  const shapes = new Set(dates.map(shapeOf));
+  return { ...own, order: dateOrder(cells.filter((text) => shapeOf(text) !== undefined && shapes.has(shapeOf(text))), near).order };
+}

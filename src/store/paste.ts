@@ -1,14 +1,17 @@
 // Ctrl+V on the grid (SPEC §7.15): what the clipboard's text becomes depends on its shape and on the active cell.
 import { PASTE_ROWS, type ColumnKey } from '../config';
+import { planCalendar } from '../engine/compute';
 import { hoursPerDayOf } from '../engine/hours';
 import type { Plan } from '../engine/types';
 import { cleanName } from '../excel/cells';
-import { hasValue, isBlankCell, isExcelError, parseTable } from '../excel/clipboardText';
+import { hasValue, isBlankCell, parseTable } from '../excel/clipboardText';
 import { dateOrder, readDate } from '../excel/pastedDates';
-import { hasText, namesOf, type PasteContext, type PastedRow } from '../excel/pastedTable';
-import { findSheet, readTasksHeader, SHEETS } from '../excel/schema';
+import { fits, namesOf, type PasteContext } from '../excel/pastedHeadings';
+import { hasText, isTotal, type PastedRow } from '../excel/pastedTable';
+import { findSheet, readTasksHeader, SHEETS, type TaskField } from '../excel/schema';
 import { pasteCells } from './pasteCells';
 import { pasteCopies, pasteRows } from './pasteTasks';
+import { MAX_TEXT, TEXT_MESSAGE } from './rules';
 import { assigneeNames, shownIds } from './selectors';
 import { showToast, useStore, type FileSession } from './store';
 
@@ -27,9 +30,24 @@ export function ownColumns(plan: Plan, file: FileSession | null): string[] {
   return [...new Set([...(ws ? readTasksHeader(ws).extras.map((e) => e.key) : []), ...plan.tasks.flatMap((t) => Object.keys(t.extra))])];
 }
 
+/** Whether the plan's tasks have nothing but numbers in one of its own columns. */
+function holdsNumbers({ tasks }: Plan, key: string): boolean {
+  const values = tasks.flatMap((t) => (Object.hasOwn(t.extra, key) && t.extra[key] !== '' ? [t.extra[key]] : []));
+  return values.length > 0 && values.every((v) => typeof v === 'number');
+}
+
 /** What the plan says about reading a table (§7.15); `order`: the paste's date order. */
 export function pasteContext(plan: Plan, file: FileSession | null, order: PasteContext['order']): PasteContext {
-  return { near: plan.project.projectStart, order, hoursPerDay: hoursPerDayOf(plan.project.time), people: assigneeNames(plan), ownColumns: ownColumns(plan, file) };
+  const own = ownColumns(plan, file);
+  return {
+    near: plan.project.projectStart,
+    order,
+    hoursPerDay: hoursPerDayOf(plan.project.time),
+    calendar: planCalendar(plan),
+    people: assigneeNames(plan),
+    ownColumns: own,
+    numberColumns: new Set(own.filter((key) => holdsNumbers(plan, key))),
+  };
 }
 
 /** Line ends as the browser gave them don't matter: Windows' clipboard has CR LF. */
@@ -40,6 +58,15 @@ export function isOneValue(text: string): boolean {
   return parseTable(text).flat().filter((v) => !isBlankCell(v)).length <= 1;
 }
 
+/**
+ * Whether a list is a table with one cell per line: it starts with the names of two columns, the first one Task or No., and
+ * has a value that fits the second (under Activity, a first task can be called "Start").
+ */
+function startsAsTable([first = '', second = '', ...below]: readonly string[], ctx: PasteContext): boolean {
+  const holds = (field: TaskField) => below.some((v) => fits(field, v, ctx));
+  return below.length > 1 && namesOf(first).some((a) => (a.field === 'name' || a.field === 'id') && namesOf(second).some((b) => b.field !== a.field && holds(b.field)));
+}
+
 /** Pastes clipboard text at the active cell. */
 export function pasteText(text: string, at: PasteAt | null): void {
   const { plan, file, copied, selection } = get();
@@ -48,6 +75,7 @@ export function pasteText(text: string, at: PasteAt | null): void {
   const filled = rows.filter((r) => r.some((v) => !isBlankCell(v))).length;
   if (filled === 0) return showToast('Nothing to paste: copy the cells again');
   if (filled > PASTE_ROWS) return showToast(`${filled} rows: at most ${PASTE_ROWS} can be pasted at once`);
+  if (rows.some((r) => r.some((v) => v.length > MAX_TEXT))) return showToast(TEXT_MESSAGE);
   if (copied && copied.unit === (plan.project.time?.unit ?? 'Days') && sameText(text, copied.text)) return pasteCopies(copied.tasks);
 
   const used = new Set(rows.flatMap((r) => r.flatMap((v, c) => (isBlankCell(v) ? [] : [c]))));
@@ -61,7 +89,9 @@ export function pasteText(text: string, at: PasteAt | null): void {
   }
 
   const [column] = used;
-  const values = rows.map((r) => r[column!] ?? '');
+  const cells = rows.map((r) => r[column!] ?? '');
+  // One name renames the task, also when blank cells came along (a merged cell). In other columns a blank keeps its row.
+  const values = at?.column === 'task' && filled === 1 ? cells.filter((v) => !isBlankCell(v)) : cells;
   if (at && at.column !== 'id' && (at.column !== 'task' || values.length === 1)) {
     const shown = shownIds(get());
     const chosen = at.column === 'task' ? [] : shown.filter((id) => selection.includes(id)); // a name is the active task's
@@ -71,12 +101,16 @@ export function pasteText(text: string, at: PasteAt | null): void {
   }
 
   // A list of names. Dates and numbers alone are never tasks: they were meant for cells.
-  const named = values.length > 1 && namesOf(values[0]!).some((n) => n.field === 'name') ? values.slice(1) : values;
-  const isName = (v: string) => hasValue(v) && !/^\s*[\d.,]+\s*%?\s*$/.test(v) && readDate(v, order, plan.project.projectStart) === undefined;
-  if (!named.some(isName)) return showToast('Click the cell to paste into, then press Ctrl+V');
+  const named = (values.length > 1 && namesOf(values[0]!).some((n) => n.field === 'name') ? values.slice(1) : values).filter((v) => !isBlankCell(v));
+  const tasks = named.filter((v) => hasValue(v) && !isTotal(v));
+  const isDate = (v: string) => readDate(v, order, plan.project.projectStart) !== undefined;
+  const isAmount = (v: string) => /^\s*[\d.,]+\s*%?\s*$/.test(v) || isDate(v);
+  if (!tasks.some((v) => !isAmount(v))) return showToast('Click the cell to paste into, then press Ctrl+V');
+  // A table in a mail or on a web page can arrive with one cell per line: a date right before another one, or a number.
+  if (startsAsTable(values.filter((v) => !isBlankCell(v)), pasteContext(plan, file, order)) || named.some((v, i) => isDate(v) && isAmount(named[i + 1] ?? ''))) return showToast('This looks like a table that lost its columns. Paste it into Excel, then copy it from there');
   pasteRows(
-    named.filter(hasValue).map((v): PastedRow => ({ name: cleanName(v), assigned: [], predecessors: '', remarks: '', extra: {}, cells: [v], unreadable: [] })),
-    { seen: false, leftOut: named.filter(isExcelError).length },
+    tasks.map((v): PastedRow => ({ name: cleanName(v), assigned: [], predecessors: '', remarks: '', extra: {}, cells: [v], unreadable: [] })),
+    { seen: false, leftOut: named.length - tasks.length },
   );
 }
 

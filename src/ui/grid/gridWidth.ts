@@ -7,13 +7,15 @@ export const clamp = (n: number, min: number, max: number) => Math.max(min, Math
 /** What was added to the Task column. */
 export const taskExtra = (taskWidth: number | null): number => (taskWidth ?? TASK_WIDTH.min) - TASK_WIDTH.min;
 
-/** The pane as drawn. `base`: its width with Task at 200 px; `workspace`: the window's, 0 before it is measured. */
-export const paneWidth = (base: number, extra: number, workspace: number): number => clamp(base + extra, GRID_WIDTH.min, maxPane(extra, workspace));
+/** The pane as drawn. `base`: its width with Task at 200 px; `workspace`: the window's, 0 before it is measured; `room`: maxPane's. */
+export const paneWidth = (base: number, extra: number, workspace: number, room?: number): number => clamp(base + extra, GRID_WIDTH.min, maxPane(extra, workspace, room));
 
-/** How wide the pane can get: the splitter's limit with the Task column's extra, leaving the Gantt some room. */
-export function maxPane(extra: number, workspace: number): number {
-  const room = workspace > 0 ? workspace - TASK_WIDTH.ganttRoom : Infinity;
-  return Math.max(GRID_WIDTH.min, Math.min(GRID_WIDTH.max + extra, room));
+/**
+ * How wide the pane can get: the splitter's limit with the Task column's extra, leaving `room` right of it: some of the
+ * Gantt, or all of an open drawer or Issues panel (SHEET_ROOM), which never covers the grid.
+ */
+export function maxPane(extra: number, workspace: number, room: number = TASK_WIDTH.ganttRoom): number {
+  return Math.max(GRID_WIDTH.min, Math.min(GRID_WIDTH.max + extra, workspace > 0 ? workspace - room : Infinity));
 }
 
 /**
@@ -29,11 +31,16 @@ export function taskMin(pane: number, extra: number, base: number): number {
  * What a new Task width starts from: the width on screen (`drawn`; `min`: taskMin), so nothing jumps. In a pane the
  * splitter made wider than its columns (`saved`), the spare width Task was filling becomes its own, and the pane's saved
  * width gives up as much. A pane that fits its columns (null) has none to give.
+ *
+ * Where the window or the drawer cuts the pane off (`pane`: as drawn), its saved width can hold more spare, out of sight:
+ * that goes too, down to the width that shows every column (`fit`, with Task at 200 px) and never below what is drawn.
+ * The handle would else have to use it up first, moving nothing.
  */
-export function taskDrag(drawn: number, min: number, saved: number | null): { from: number; saved: number | null } {
+export function taskDrag(drawn: number, min: number, saved: number | null, pane: number, fit: number): { from: number; saved: number | null } {
   if (saved === null) return { from: min, saved };
   const spare = clamp(drawn - min, 0, Math.min(saved - GRID_WIDTH.min, TASK_WIDTH.max - min)); // no more than either can take
-  return { from: min + spare, saved: saved - spare };
+  const from = min + spare;
+  return { from, saved: clamp(fit, Math.max(GRID_WIDTH.min, pane - (from - TASK_WIDTH.min)), saved - spare) };
 }
 
 /** A Task width to save; the least is the default, saved as null. */

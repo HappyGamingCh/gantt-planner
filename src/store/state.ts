@@ -15,8 +15,8 @@ export interface FileSession {
   /** Kept and written into on save, never rebuilt (§4.8). */
   workbook: Workbook;
   layout: TasksLayout;
-  /** Content Save would remove; the first Save over this file asks first (§3.5). */
-  unsupported: string[];
+  /** Save will split merged cells in Tasks: the first Save over this file asks first (§3.5). */
+  splits: boolean;
 }
 
 export type Dialog =
@@ -26,7 +26,7 @@ export type Dialog =
   | { kind: 'unreadable'; detail: string } // the conflict check couldn't read the file: nothing was written
   | { kind: 'buildFailed'; detail: string } // the workbook couldn't be made: nothing was written
   | { kind: 'denied' }
-  | { kind: 'unsupported'; parts: string }
+  | { kind: 'splits' } // Save will split merged cells
   | { kind: 'discard'; then: () => void }
   | { kind: 'planMode' }
   | { kind: 'newPlan' }

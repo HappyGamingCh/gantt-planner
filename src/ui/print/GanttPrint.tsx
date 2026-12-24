@@ -14,7 +14,7 @@ import { Popover } from '../common/Popover';
 import { Segmented } from '../common/Segmented';
 import { useFontsReady } from '../common/useFontsReady';
 import { rowDates } from '../gantt/Gantt';
-import { daysOff, fittedScale, ganttRange, hoursOf, showsHolidays } from '../gantt/scale';
+import { daysOff, fittedScale, ganttRange, hoursOf, showsHolidays, trackLabelRoom } from '../gantt/scale';
 import { Page, PrintChrome } from '../report/ReportPage';
 import { legendAssignees, paginate, PAPER, printColumns, rowsPerPage } from './printLayout';
 import { PrintLegend, type LegendProps } from './PrintLegend';
@@ -27,8 +27,8 @@ const PAPERS: readonly { value: Paper; label: string }[] = [
   { value: 'A3', label: 'A3 landscape' },
 ];
 
-/** Room kept right of the last bar for its label: assignee names (Plan), "62% · +3d" (Track). */
-const LABEL_ROOM = { Plan: 140, Track: 100 } as const;
+/** Plan mode's room right of the last bar for its label, the assignee names (Track: trackLabelRoom). */
+const PLAN_LABEL_ROOM = 140;
 
 export function GanttPrint() {
   const plan = useStore((s) => s.plan);
@@ -58,12 +58,12 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
   const info = useMemo(() => assigneeInfo(plan), [plan]);
   const calendar = useMemo(() => planCalendar(plan), [plan]);
   const hours = hoursOf(project.time); // an hours plan's dates have times, and its bars sit at them (§5.14)
-  const { columns, left, width: tableWidth } = printColumns(shown, mode, paper, hours !== undefined);
+  const { columns, left, width: tableWidth } = printColumns(shown, mode, paper, hours !== undefined, Math.max(0, ...rows.map((row) => row.task.id)));
   const chartWidth = PAPER[paper].width - tableWidth;
   // The printed rows' range (§7.8); Plan mode draws planned bars only and no status date, so neither counts there.
   const dates = mode === 'Plan' ? rows.flatMap(({ r }) => [r.plannedStart, r.plannedFinish]) : rowDates(rows);
   const range = ganttRange(dates, mode === 'Plan' && dates.length > 0 ? dates[0]! : project.statusDate, calendar);
-  const scale = fittedScale(range.start, range.end, chartWidth, LABEL_ROOM[mode], hours);
+  const scale = fittedScale(range.start, range.end, chartWidth, mode === 'Plan' ? PLAN_LABEL_ROOM : trackLabelRoom(hours !== undefined), hours);
   const holidays = showsHolidays(scale) ? daysOff(range.start, scale.days, plan.holidays, project.workingDays) : [];
   const printed = new Set(rows.map((row) => row.task.id));
   const legend: LegendProps = {
@@ -75,6 +75,7 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
     milestone: rows.some((row) => !row.r.summary && row.r.plannedDuration === 0),
     links: mode === 'Plan' && rows.some((row) => row.r.links.some((link) => printed.has(link.predId))),
     nonwork: holidays.length > 0,
+    hours: hours !== undefined,
   };
 
   // The legend wraps onto as many lines as it needs: measured at the page's width (once the fonts are in), its height
@@ -98,7 +99,7 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
       : `Status date ${withClock(formatDateLong(project.statusDate), hours ? (project.statusTime ?? dayEnd(hours)) : undefined)}`;
   const band = { title: project.name, meta: [dateLine, preparedBy.trim() && `Prepared by ${preparedBy.trim()}`, filtered && 'Filtered'].filter(Boolean).join(' · ') };
   const empty = all.length === 0 ? 'No tasks to print yet. Add tasks in Plan mode, then print again.' : rows.length === 0 ? 'Nothing to print: no task matches the search or filters.' : null;
-  const notes = [filtered && 'Search or filters are on: only the rows shown are printed.', left.length > 0 && `Not enough room for ${left.join(', ')} — hide columns or choose A3.`].filter(Boolean);
+  const notes = [filtered && 'Search or filters are on: only the rows shown are printed.', left.length > 0 && `Not enough room for ${left.join(', ')} — hide columns${paper === 'A4' ? ' or choose A3' : ''}.`].filter(Boolean);
   const sheet = `paper-${paper.toLowerCase()}`;
 
   return (
@@ -110,7 +111,7 @@ function PrintView({ plan, result, fileName }: { plan: Plan; result: ComputeResu
         </button>
         <h1>Print Gantt</h1>
         {empty === null && notes.length > 0 && (
-          <p className="print-notes" role="status">
+          <p className="print-notes" role="status" title={notes.join(' ')}>
             {notes.join(' ')}
           </p>
         )}

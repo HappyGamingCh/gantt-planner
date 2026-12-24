@@ -197,10 +197,10 @@
   fill: var(--text);
 }
 
-/* A cancelled task (§7.8): an empty dashed outline, in both modes. */
+/* A cancelled task (§7.8): an empty dashed outline, in both modes. Transparent, not none: its inside answers the pointer. */
 .bar-cancelled,
 .ms-cancelled {
-  fill: none;
+  fill: transparent;
   stroke: var(--text-3);
   stroke-width: 1;
   stroke-dasharray: 3 2;

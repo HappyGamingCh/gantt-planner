@@ -2,7 +2,9 @@ import type { RefObject } from 'react';
 import { isPlanDate, PLAN_DATE_MAX, PLAN_DATE_MIN } from '../../engine/dates';
 import { formatTime, hourEnd, hourStart, hoursProblem, parseTime } from '../../engine/hours';
 import type { Project, Task, TimeSettings } from '../../engine/types';
+import type { TextField } from '../../store/settings';
 import { formatDate } from '../common/format';
+import { isDigit } from '../grid/editing';
 
 export interface GeneralDraft {
   name: string;
@@ -73,21 +75,30 @@ function workingHours(t: TimeSettings): string {
 export function GeneralTab({
   project,
   roots,
+  startsOn,
+  movesTo,
   draft,
   onChange,
+  onSet,
   onEnter,
   startInput,
 }: {
   project: Project;
   /** Root tasks on the old Project Start (Plan mode). */
   roots: readonly Task[];
+  /** The days they start on, now and on the new Project Start: on a day off, the working day after it. */
+  startsOn: string;
+  movesTo: string;
   draft: GeneralDraft;
   onChange: (draft: GeneralDraft) => void;
+  /** Something was typed or chosen in one of the hours fields, the value it had included (no change for `onChange`). */
+  onSet: (field: TextField) => void;
   /** Enter in a field applies the dialog. */
   onEnter: () => void;
   startInput: RefObject<HTMLInputElement>;
 }) {
-  const offer = isPlanDate(draft.projectStart) && draft.projectStart !== project.projectStart && roots.length > 0;
+  // Not when both are the same working day (a start on a Sunday, set to the Monday after it): nothing would move
+  const offer = isPlanDate(draft.projectStart) && draft.projectStart !== project.projectStart && movesTo !== startsOn && roots.length > 0;
   const set = (fields: Partial<GeneralDraft>) => onChange({ ...draft, ...fields });
   const track = project.mode === 'Track';
   const { time, problem } = draftTime(draft, project.time);
@@ -101,7 +112,7 @@ export function GeneralTab({
     >
       <label className="field">
         Project name
-        <input value={draft.name} onChange={(e) => set({ name: e.target.value })} autoFocus />
+        <input value={draft.name} onChange={(e) => set({ name: e.target.value })} />
       </label>
       <label className="field">
         Owner
@@ -121,11 +132,10 @@ export function GeneralTab({
       {offer && (
         <label className="check" title={roots.map((t) => `#${t.id} ${t.name}`).join('\n')}>
           <input type="checkbox" checked={draft.moveRoots} onChange={() => set({ moveRoots: !draft.moveRoots })} />
-          Also move {roots.length === 1 ? 'the task that starts' : `${roots.length} tasks that start`} on {formatDate(project.projectStart)} to{' '}
-          {formatDate(draft.projectStart)} (linked tasks follow)
+          Also move {roots.length === 1 ? 'the task that starts' : `${roots.length} tasks that start`} on {formatDate(startsOn)} to {formatDate(movesTo)} (linked tasks follow)
         </label>
       )}
-      <label className="field">
+      <label className="field" onInput={() => onSet('unit')}>
         Durations in
         <select value={draft.unit} disabled={track} title={track ? 'Switch to Plan mode to change the unit' : undefined} onChange={(e) => set({ unit: e.target.value as TimeSettings['unit'] })}>
           <option value="Days">Days</option>
@@ -139,19 +149,21 @@ export function GeneralTab({
       )}
       {draft.unit === 'Hours' && (
         <div className="settings-hours">
-          <label className="field">
+          <label className="field" onInput={() => onSet('hoursPerDay')}>
             Hours per day
-            <input type="number" min={1} max={24} step={1} value={draft.hoursPerDay} onChange={(e) => set({ hoursPerDay: e.target.value })} />
+            {/* Not type="number": the wheel over it would change the hours instead of scrolling the tab */}
+            <input className="settings-number" inputMode="numeric" value={draft.hoursPerDay} onChange={(e) => set({ hoursPerDay: e.target.value })} />
           </label>
-          <label className="field">
+          {/* A time typed over itself sends no input event, so its digits count, as in the date boxes (§7.14) */}
+          <label className="field" onInput={() => onSet('workStart')} onKeyDown={(e) => isDigit(e.key) && onSet('workStart')}>
             Work starts at
             <input type="time" step={60} value={draft.workStart} onChange={(e) => set({ workStart: e.target.value })} />
           </label>
-          <label className="check">
+          <label className="check" onInput={() => onSet('break')}>
             <input type="checkbox" checked={draft.breakOn} onChange={() => set({ breakOn: !draft.breakOn })} /> Break
           </label>
           {draft.breakOn && (
-            <span className="settings-break">
+            <span className="settings-break" onInput={() => onSet('break')}>
               <input type="time" step={60} aria-label="Break from" value={draft.breakStart} onChange={(e) => set({ breakStart: e.target.value })} />
               to
               <input type="time" step={60} aria-label="Break to" value={draft.breakEnd} onChange={(e) => set({ breakEnd: e.target.value })} />

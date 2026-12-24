@@ -20,5 +20,5 @@ const WORDS: Readonly<Record<string, Scope>> = {
 export function parseScope(text: string): Scope | undefined | 'bad' {
   const key = text.trim().replace(/\s+/g, ' ').toLowerCase();
   if (key === '') return undefined;
-  return WORDS[key] ?? 'bad';
+  return Object.hasOwn(WORDS, key) ? WORDS[key]! : 'bad'; // `constructor` is a word of every object
 }

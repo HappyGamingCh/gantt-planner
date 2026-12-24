@@ -16,8 +16,9 @@ import {
   type Plugin,
 } from 'chart.js';
 import { REPORT_PALETTE as C } from '../../config';
+import { pctInt } from '../../engine/scurve';
 import type { AssigneeSummary, ISODate, SCurvePoint } from '../../engine/types';
-import { formatDayMonth, pctInt } from '../common/format';
+import { formatDayMonth } from '../common/format';
 import { sCurveChartPoints, shortLabel, statusDateSlot } from './reportData';
 
 Chart.register(LineController, LineElement, PointElement, LinearScale, CategoryScale, BarController, BarElement, DoughnutController, ArcElement, Legend);
@@ -70,7 +71,7 @@ function statusDateLine(slot: number | 'before' | 'after' | null, label: string)
         ctx.moveTo(x, top);
         ctx.lineTo(x, bottom);
         ctx.stroke();
-        ctx.textAlign = x > right - 60 ? 'right' : 'left';
+        ctx.textAlign = x + 4 + ctx.measureText(label).width > right ? 'right' : 'left'; // left of the line when it would run out
         ctx.fillText(label, x + (ctx.textAlign === 'left' ? 4 : -4), top + 10);
       }
       ctx.restore();
@@ -97,7 +98,8 @@ export function sCurveConfig(points: readonly SCurvePoint[], statusDate: ISODate
   ].filter((d) => d.data.some((v) => v !== null));
   return {
     type: 'line',
-    data: { labels: pts.map((p) => formatDayMonth(p.date)), datasets },
+    // The status date's second point in an hours plan (§5.9), the end of that day, needs no label of its own.
+    data: { labels: pts.map((p, i) => (p.date === pts[i - 1]?.date ? '' : formatDayMonth(p.date))), datasets },
     options: {
       layout: { padding: { top: 6, right: 8 } },
       scales: { y: percentAxis, x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } },

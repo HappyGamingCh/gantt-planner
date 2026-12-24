@@ -1,7 +1,8 @@
 // Browser tab title (§17): the open project, and in the report and Print Gantt the file name Chrome and Edge suggest
 // for "Save as PDF" (they use the document title, which also becomes the PDF's title).
 import { useEffect } from 'react';
-import { todayISO, useStore, type State } from '../../store/store';
+import { useStore, type State } from '../../store/store';
+import { useToday } from './useToday';
 
 // Characters Windows doesn't allow in a file name, plus control characters.
 const UNSAFE = /[\\/:*?"<>|\u0000-\u001f]+/g;
@@ -56,7 +57,8 @@ export function useDocumentTitle(): void {
   const view = useStore((s) => s.view);
   const dirty = useStore((s) => s.dirty);
   const mode = useStore((s) => s.plan?.project.mode ?? 'Track');
+  const today = useToday(); // Print Gantt left open overnight is named after the new day
   useEffect(() => {
-    document.title = documentTitle({ name, statusDate, view, dirty, mode, today: todayISO() });
-  }, [name, statusDate, view, dirty, mode]);
+    document.title = documentTitle({ name, statusDate, view, dirty, mode, today });
+  }, [name, statusDate, view, dirty, mode, today]);
 }

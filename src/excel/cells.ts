@@ -1,9 +1,10 @@
 // Cell value parsing (SPEC §4.7). Pure functions over ExcelJS cell values; nothing here throws.
 import { MAX_DAYS } from '../config';
 import { fromDayNumber, isPlanDate } from '../engine/dates';
-import { dayEnd, finishIndexAt, startIndexAt } from '../engine/hours';
+import { formatTime, startIndexAt } from '../engine/hours';
 import type { ISODate, TimeSettings } from '../engine/types';
-import type { CellValue } from './exceljs';
+import type { CellFormulaValue, CellValue } from './exceljs';
+import { decoded } from './file/xml';
 
 type Plain = string | number | boolean | Date | null;
 
@@ -11,7 +12,10 @@ type Plain = string | number | boolean | Date | null;
 export function plainValue(value: CellValue): Plain {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object' || value instanceof Date) return value;
-  if ('formula' in value || 'sharedFormula' in value) return plainValue(value.result ?? null);
+  if ('formula' in value || 'sharedFormula' in value) {
+    const { result = null } = value;
+    return typeof result === 'string' ? decoded(result) : plainValue(result); // ExcelJS decodes typed texts only
+  }
   if ('richText' in value) return value.richText.map((r) => r.text).join('');
   if ('hyperlink' in value) return plainValue(value.text);
   if ('error' in value) return value.error;
@@ -22,17 +26,23 @@ export function isFormula(value: CellValue): boolean {
   return typeof value === 'object' && value !== null && ('formula' in value || 'sharedFormula' in value);
 }
 
+/** A formula without a result, as `valueWithResult` gives it: nobody has worked it out yet, so what it shows isn't known (§4.7). */
+export const isUncalculated = (value: CellValue): boolean => isFormula(value) && (value as CellFormulaValue).result === undefined;
+
+/** What an array formula in another cell shows here (V2#, file/open.ts). */
+export const isSpilled = (value: CellValue): boolean => formulaText(value).endsWith('#');
+
 /** A formula as Excel's formula bar shows it (`=TODAY()`); '' for any other value. */
 export function formulaText(value: CellValue): string {
   if (typeof value !== 'object' || value === null || value instanceof Date || !isFormula(value)) return '';
   return 'formula' in value && typeof value.formula === 'string' ? `=${value.formula}` : 'a formula';
 }
 
-/** Cell text, untrimmed. Dates become ISO dates; a date too large for Excel shows as Excel shows it (#####). */
+/** Cell text, untrimmed. Dates become ISO dates, a time alone HH:MM; a date too large for Excel shows as there (#####). */
 export function cellText(value: CellValue): string {
   const v = plainValue(value);
   if (v === null) return '';
-  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '#####' : utcDate(v);
+  if (v instanceof Date) return Number.isNaN(v.getTime()) ? '#####' : isTimeOnly(v) ? formatTime(timeOf(v) ?? 0) : utcDate(v);
   if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
   return String(v);
 }
@@ -51,6 +61,9 @@ export function isInvalidDate(value: CellValue): boolean {
 export function cleanName(text: string): string {
   return text.trim().replace(/\s+/g, ' ');
 }
+
+/** The names in an Assigned cell (§4.7). */
+export const namesIn = (text: string): string[] => text.split(/[,;]/).map(cleanName).filter(Boolean);
 
 /** Each line trimmed with single spaces, blank lines dropped: a tidy multi-line (Alt+Enter) Task cell is unchanged. */
 export function tidyLines(text: string): string {
@@ -151,8 +164,9 @@ function parseDateText(s: string): Ymd | undefined {
     const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
     if (month > 0) return [year, month, Number(m[1])];
   }
-  // Thai month, with or without dots or in full: `2 พ.ย. 2569`, `2 พฤศจิกายน 2569`. A 2-digit year is then Buddhist-era.
-  m = /^(\d{1,2})\s*([฀-๿.]+?)\s*(\d{2}|\d{4})$/.exec(s);
+  // Thai month, with or without dots or in full: `2 พ.ย. 2569`, `2-พ.ย.-69`, `2 พฤศจิกายน 2569`. A 2-digit year is then
+  // Buddhist-era.
+  m = /^(\d{1,2})[-\s]*([฀-๿.]+?)[-\s]*(\d{2}|\d{4})$/.exec(s);
   if (m) {
     const name = m[2].replace(/\./g, '');
     const month = Math.max(THAI_MONTHS.indexOf(name), THAI_MONTH_NAMES.indexOf(name)) + 1;
@@ -218,6 +232,17 @@ export function isPercentFormat(numFmt: string | undefined): boolean {
 }
 
 /**
+ * Progress in percent (§4.7): a fraction in a % cell (0.5 → 50, 1.05 → 105), a number, or text such as `50%`. A whole number
+ * above 1 in a % cell is a percentage typed before the cell had that format.
+ */
+export function parseProgress(value: CellValue, numFmt: string | undefined, date1904 = false): Parsed<number> {
+  const p = parseNumber(value, true, date1904);
+  const small = p.value !== undefined && (p.value <= 1 || (p.value < 10 && !Number.isInteger(p.value)));
+  const fraction = small && typeof plainValue(value) === 'number' && isPercentFormat(numFmt);
+  return fraction ? { value: Math.round(p.value! * 1e8) / 1e6, bad: false } : p;
+}
+
+/**
  * ISO date → the Date ExcelJS writes as that calendar day. A written date with its half (§4.8: `2026-11-03 afternoon`,
  * `2026-11-03 midday`) gets the time 12:00, which a date format hides; an hours plan's (`2026-11-03 15:00`, §5.14) its
  * time — the end of a day that runs to midnight (24:00) as 23:59, so the date stays that day.
@@ -244,6 +269,20 @@ export function timeOf(value: CellValue): number | undefined {
   return minutes === undefined || minutes === 0 || minutes >= 24 * 60 ? undefined : minutes;
 }
 
+/** A time of day by itself: Excel stores one as a number below 1 (a plain 8 is eight days, which it shows as 0:00). */
+export function isTimeOnly(value: CellValue): boolean {
+  const v = plainValue(value);
+  if (v instanceof Date) return !Number.isNaN(v.getTime()) && ['1899-12-30', '1904-01-01'].includes(utcDate(v));
+  return typeof v === 'number' && v >= 0 && v < 1;
+}
+
+/** An Excel number format that shows a time and no day (`h:mm`, `[h]:mm`). */
+export function isTimeFormat(numFmt: string | undefined): boolean {
+  if (!numFmt) return false;
+  const code = numFmt.replace(/"[^"]*"|\\./g, '').replace(/\[(h+|m+|s+)\]/gi, '$1').replace(/\[[^\]]*\]/g, '');
+  return /[hs]/i.test(code) && !/[dy]/i.test(code);
+}
+
 /** Exactly 12:00 (§4.7): a date cell at noon, or a serial number ending in .5. Any other time is not a half day. */
 export function isNoon(value: CellValue): boolean {
   const v = plainValue(value);
@@ -264,14 +303,16 @@ export function keepsTime(original: CellValue, written: string, halves = false):
 }
 
 /**
- * An hours plan's input date cell (§4.8, §5.14): kept as it is while it is on the written day and its time falls in the
+ * An hours plan's Planned Start cell (§4.8, §5.14): kept as it is while it is on the written day and its time falls in the
  * same hour as the written time (a start at 10:30 stays while the task starts in the 10:00 hour).
  */
-export function keepsHour(original: CellValue, written: string, kind: 'start' | 'finish', t: TimeSettings): boolean {
+export function keepsHour(original: CellValue, written: string, t: TimeSettings): boolean {
   if (!(original instanceof Date) || Number.isNaN(original.getTime()) || utcDate(original) !== written.slice(0, 10)) return false;
   const m = /(\d{2}):(\d{2})$/.exec(written);
-  const writtenTime = m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
-  const hourOf = (minutes: number | undefined) =>
-    kind === 'start' ? startIndexAt(minutes ?? t.workStart, t) : finishIndexAt(minutes ?? dayEnd(t), t);
-  return hourOf(timeOf(original)) === hourOf(writtenTime);
+  const hourOf = (minutes: number | undefined) => startIndexAt(minutes ?? t.workStart, t);
+  return hourOf(timeOf(original)) === hourOf(m ? Number(m[1]) * 60 + Number(m[2]) : undefined);
 }
+
+/** An hours plan's actual date cell: kept while it says the written moment to the minute, for it is a record (§4.8, §5.14). */
+export const keepsMinute = (original: CellValue, written: string): boolean =>
+  original instanceof Date && Math.round(original.getTime() / 60000) === excelDate(written).getTime() / 60000;

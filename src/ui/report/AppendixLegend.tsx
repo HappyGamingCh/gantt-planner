@@ -8,7 +8,7 @@ export const APPENDIX_LEGEND_HEIGHT = 20;
 
 const STATUSES: Status[] = ['Completed', 'In Progress', 'Late', 'Not Started'];
 
-export function AppendixLegend({ nonwork }: { nonwork: boolean }) {
+export function AppendixLegend({ nonwork, hours = false }: { nonwork: boolean; hours?: boolean }) {
   return (
     <div className="appendix-legend">
       <span>
@@ -53,7 +53,7 @@ export function AppendixLegend({ nonwork }: { nonwork: boolean }) {
         </span>
       )}
       <span>
-        <span className="text-late">+3d</span> = working days late
+        <span className="text-late">{hours ? '+3h' : '+3d'}</span> = working {hours ? 'hours' : 'days'} late
       </span>
     </div>
   );

@@ -179,6 +179,8 @@ describe('Delete clears the active cell — SPEC §7.12, §8', () => {
       expect(state().toast?.message).toBe("Duration can't be blank — press Ctrl+Delete to delete the task.");
       clear(1, 'status');
       expect(state().toast?.message).toBe("Calculated — this cell can't be cleared.");
+      clear(1, 'scope'); // the user's, set elsewhere
+      expect(state().toast?.message).toBe('Set Scope in the task details');
       clear(3, 'actualFinish');
       expect(state().toast?.message).toBe('Switch to Track mode to update progress.');
       expect(state().undo).toHaveLength(0);

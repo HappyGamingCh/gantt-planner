@@ -2,9 +2,10 @@
 // formula locations, Predecessors cells Excel already converted.
 import { makeIssue } from '../engine/issues';
 import type { Issue } from '../engine/types';
-import { cellText, plainValue } from './cells';
-import type { CellValue, Worksheet } from './exceljs';
-import { columnLetter, fieldOfHeader, type TasksHeader } from './schema';
+import { cellText, isFormula, isUncalculated, plainValue } from './cells';
+import { valueWithResult, type CellValue, type Worksheet } from './exceljs';
+import type { TasksLayout } from './readTasks';
+import { CALCULATED_ON_SUMMARY, TASK_COLUMNS, columnLetter, fieldOfHeader, type TasksHeader } from './schema';
 
 /** Change reason for a Buddhist-era year read as its Western year (§4.7). */
 export const BUDDHIST_ERA = 'Buddhist-era year converted';
@@ -32,21 +33,52 @@ export function taskHeaderHint(ws: Worksheet, header: TasksHeader): string {
     : '. Put the column headers in row 1 and open the file again';
 }
 
-/** W_FORMULA naming each column's header and cells, e.g. `Planned Duration F2:F4, F151`; it points to the task when
- * every formula is in one task's row (§4.7). */
-export function formulaIssue(ws: Worksheet, formulaRows: Map<number, number[]>, idByRow: Map<number, number>): Issue {
-  const header = ws.getRow(1);
-  const cols = [...formulaRows].sort(([a], [b]) => a - b);
-  const parts = cols.slice(0, 3).map(([c, rows]) => {
-    const name = cellText(header.findCell(c)?.value).replace(/\s+/g, ' ').trim() || `Column ${columnLetter(c)}`;
-    return `${name} ${cellRanges(columnLetter(c), rows)}`;
-  });
-  if (cols.length > 3) parts.push(`and ${cols.length - 3} more columns`);
-  const issue = makeIssue('W_FORMULA', { where: parts.join(', ') });
-  const ids = new Set(cols.flatMap(([, rows]) => rows.map((n) => idByRow.get(n))));
+/**
+ * The formulas in Tasks (§4.7): those Save writes as values, and those that have no result yet and count as blank. In a
+ * calculated column the result doesn't matter; in ID it does, for the links name tasks by it. Below the last task Save writes
+ * nothing.
+ */
+export function taskFormulaIssues(ws: Worksheet, header: TasksHeader, layout: TasksLayout, idByRow: ReadonlyMap<number, number>, summaries: ReadonlySet<number>): Issue[] {
+  const calculated = new Set(TASK_COLUMNS.filter((c) => c.calc).map((c) => header.known.get(c.field)));
+  const calculatedOnSummary = new Set(CALCULATED_ON_SUMMARY.map((f) => header.known.get(f)));
+  const [values, waiting] = [new Map<number, number[]>(), new Map<number, number[]>()];
+  for (let n = 2; n <= ws.rowCount; n++) {
+    if (n === layout.totalsRow) continue;
+    const summary = summaries.has(idByRow.get(n) ?? 0);
+    ws.findRow(n)?.eachCell((cell, c) => {
+      const value = valueWithResult(cell);
+      if (!isFormula(value)) return;
+      const list = isUncalculated(value) && !calculated.has(c) && !(summary && calculatedOnSummary.has(c)) ? waiting : n <= layout.lastRow ? values : undefined;
+      list?.set(c, [...(list.get(c) ?? []), n]);
+    });
+  }
+  return [
+    ...(values.size > 0 ? [ofOneTask(makeIssue('W_FORMULA', { where: cellsOf(ws, values) }), values, idByRow)] : []),
+    ...(waiting.size > 0 ? [ofOneTask(noResultIssue(ws, waiting), waiting, idByRow)] : []),
+  ];
+}
+
+/** W_FORMULA_NO_RESULT for formulas of a sheet, by column. */
+export const noResultIssue = (ws: Worksheet, rows: ReadonlyMap<number, readonly number[]>): Issue => makeIssue('W_FORMULA_NO_RESULT', { sheet: ws.name, where: cellsOf(ws, rows) });
+
+/** An issue about cells that are all in one task's row points to the task, e.g. a "Total" row: the Problems list jumps to it. */
+function ofOneTask(issue: Issue, rows: ReadonlyMap<number, readonly number[]>, idByRow: ReadonlyMap<number, number>): Issue {
+  const ids = new Set([...rows.values()].flatMap((list) => list.map((n) => idByRow.get(n))));
   const [only] = ids;
-  if (ids.size === 1 && only !== undefined) issue.taskId = only; // e.g. a "Total" row: the Problems list jumps to it
+  if (ids.size === 1 && only !== undefined) issue.taskId = only;
   return issue;
+}
+
+/** Cells by column, each with its header: `Planned Duration F2:F4, F151`. */
+function cellsOf(ws: Worksheet, rows: ReadonlyMap<number, readonly number[]>): string {
+  const header = ws.getRow(1);
+  const cols = [...rows].sort(([a], [b]) => a - b);
+  const parts = cols.slice(0, 3).map(([c, list]) => {
+    const name = cellText(header.findCell(c)?.value).replace(/\s+/g, ' ').trim() || `Column ${columnLetter(c)}`;
+    return `${name} ${cellRanges(columnLetter(c), list)}`;
+  });
+  if (cols.length > 3) parts.push(`and ${cols.length - 3} more column${cols.length === 4 ? '' : 's'}`);
+  return parts.join(', ');
 }
 
 /** Ascending row numbers → Excel ranges: [2, 3, 4, 151] → `F2:F4, F151`; after 3 ranges, `…`. */

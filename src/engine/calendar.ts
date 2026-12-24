@@ -59,6 +59,8 @@ export interface Calendar {
   endOfDay(s: Slot): Slot;
   /** `s` if its day is a workday, else the first slot of the next workday. */
   snapSlot(s: Slot): Slot;
+  /** `s` if its day is a workday, else the last slot of the last workday before it: the work done by then. */
+  backSlot(s: Slot): Slot;
   /**
    * Move `n` working slots forward (n > 0) or backward (n < 0) from `s`; a slot on a non-working day first moves to the
    * same slot of the next workday, as a date did (a finish on a Sunday counts as Monday's end).
@@ -140,6 +142,12 @@ export function createCalendar(holidays: readonly ISODate[], workingDays?: reado
   const dayNum = (s: Slot) => Math.floor(s / K);
   const indexOf = (s: Slot) => s - dayNum(s) * K;
   const snapSlot = (s: Slot) => (isWorkdayNum(dayNum(s)) ? s : snapNum(dayNum(s)) * K);
+  const backSlot = (s: Slot) => {
+    let day = dayNum(s);
+    if (isWorkdayNum(day)) return s;
+    while (!isWorkdayNum(day)) day--;
+    return day * K + K - 1;
+  };
   const addSlots = (s: Slot, n: number) => {
     const total = indexOf(s) + n; // slots from the start of s's day, which addNum snaps to a workday first
     const days = Math.floor(total / K);
@@ -182,6 +190,7 @@ export function createCalendar(holidays: readonly ISODate[], workingDays?: reado
     startOfDay: (s) => dayNum(s) * K,
     endOfDay: (s) => dayNum(s) * K + K - 1,
     snapSlot,
+    backSlot,
     addSlots,
     countSlots,
     slotDiff,

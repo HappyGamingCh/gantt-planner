@@ -101,6 +101,18 @@ describe('progress on a milestone — SPEC §8', () => {
     expect(state().result!.issues).toEqual([]);
   });
 
+  it('its Actual Start can’t be cleared while it is its Actual Finish, which would put it straight back', () => {
+    load([makeTask(1, { plannedStart: '2026-11-06', plannedDuration: 0, progress: 100, actualStart: '2026-11-06', actualFinish: '2026-11-06' })]);
+    editTask(1, 'actualStart', '');
+    expect(task(1).actualStart).toBe('2026-11-06');
+    expect(state()).toMatchObject({ undo: [], dirty: false, toast: { message: "A milestone's Actual Start follows its Actual Finish" } });
+    load([makeTask(1, { plannedStart: '2026-11-06', plannedDuration: 0, progress: 100, actualStart: '2026-11-04', actualFinish: '2026-11-06' })]);
+    editTask(1, 'actualStart', ''); // one of its own: back to the finish
+    expect(task(1).actualStart).toBeUndefined();
+    expect(result(1).actualStart).toBe('2026-11-06');
+    expect(state()).toMatchObject({ undo: [expect.anything()], toast: null });
+  });
+
   it('a task with duration keeps partial progress', () => {
     load([makeTask(1, { plannedStart: '2026-11-02', plannedDuration: 5 })]);
     editTask(1, 'progress', 25);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dependents, linksOf, renumberBlockers, renumberLinks, withLink, withoutLinks, wouldCycle } from '../../src/store/predecessors';
+import { dependents, linksOf, renumberBlockers, renumberLinks, successorsOf, withLink, withoutLinks, wouldCycle } from '../../src/store/predecessors';
 import { makeTask } from '../engine/helpers';
 
 describe('predecessor text edits — SPEC §5.2, §8', () => {
@@ -46,6 +46,18 @@ describe('predecessor text edits — SPEC §5.2, §8', () => {
     expect(wouldCycle(tasks, 3, 1)).toBe(true); // 1 → 2 → 3 → 1
     expect(wouldCycle(tasks, 1, 1)).toBe(true);
     expect(wouldCycle(tasks, 4, 1)).toBe(false);
+  });
+
+  it('links of and to a major task close no cycle: the plan doesn’t use them (§5.12)', () => {
+    const tasks = [makeTask(1, { level: 1, predecessorsText: '3' }), makeTask(2, { level: 2 }), makeTask(3, { level: 1 }), makeTask(4, { level: 1, predecessorsText: '1' })];
+    expect([...dependents(tasks, 3)]).toEqual([]);
+    expect(wouldCycle(tasks, 4, 3)).toBe(false); // 3 → 1 → 4 → 3, if major task 1's links counted
+    expect(wouldCycle([...tasks, makeTask(5, { level: 1, predecessorsText: '3' })], 5, 3)).toBe(true);
+  });
+
+  it('reads the tasks that follow, each with its link, from the Successors column', () => {
+    expect(successorsOf({ successorsText: '3, 5SS+1' })).toEqual([{ predId: 3, type: 'FS', lag: 0 }, { predId: 5, type: 'SS', lag: 1 }]);
+    expect(successorsOf({ successorsText: '' })).toEqual([]);
   });
 });
 

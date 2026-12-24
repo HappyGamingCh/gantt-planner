@@ -159,11 +159,18 @@ function CancelledMark({ r, top, rowHeight, scale, mode }: { r: TaskResult; top:
  */
 export function SummaryMark({ row, top, rowHeight, scale, mode }: Pick<MarkProps, 'row' | 'top' | 'rowHeight' | 'scale'> & { mode: 'Plan' | 'Track' }) {
   const { r } = row;
-  const { x0, x1 } = span(r, mode, scale);
-  const width = Math.max(2, x1 - x0);
+  const at = span(r, mode, scale);
+  const point = at.x1 - at.x0 < 2; // milestones of one moment: 12 px round it, so the two caps don't cross
+  const x0 = point ? at.x1 - 6 : at.x0;
+  const width = point ? 12 : at.x1 - at.x0;
   const stack = top + (rowHeight - 22) / 2; // Track: the 22 px stack of bar and baseline, as TrackMark
   const y = mode === 'Track' ? stack + 3 : top + rowHeight / 2 - 4;
-  const caps = `M${x0},${y + 8}h6l-6,4Z M${x0 + width},${y + 8}h-6l6,4Z`;
+  const cap = Math.min(6, width / 2); // a short bar's two caps meet in its middle
+  const caps = `M${x0},${y + 8}h${cap}l${-cap},4Z M${x0 + width},${y + 8}h${-cap}l${cap},4Z`;
+  if (r.status === 'Cancelled') {
+    const c = Math.min(5, (width - 1) / 2);
+    return <path className="bar-cancelled" d={`M${x0 + 0.5},${y + 0.5}H${x0 + width - 0.5}V${y + 11}l${-c},-3.5H${x0 + c + 0.5}l${-c},3.5Z`} />;
+  }
   if (mode === 'Plan') {
     return (
       <>
@@ -207,8 +214,8 @@ export function MarkLabel({
   const { r, task } = row;
   const { x1, milestone } = span(r, mode, scale);
   const mid = top + rowHeight / 2;
-  if (r.summary && mode === 'Plan') return null; // a major task's bar speaks for itself in Plan mode (§7.8)
-  if (r.status === 'Cancelled' && !r.summary) {
+  if (r.summary && mode === 'Plan' && r.status !== 'Cancelled') return null; // a major task's bar speaks for itself in Plan mode (§7.8)
+  if (r.status === 'Cancelled') {
     return (
       <text className="bar-label label-cancelled" x={x1 + dx} y={milestone || mode === 'Plan' ? mid : top + (rowHeight - 22) / 2 + 7}>
         Cancelled

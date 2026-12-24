@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { restoreFocus } from './focus';
+import { ToastHost } from './Toast';
 import './Dialog.css';
 
 export interface DialogAction {
@@ -23,14 +24,14 @@ export function focusedAction(actions: readonly DialogAction[]): number {
 
 /**
  * What an open dialog focuses: the action marked `focus` (Paste tasks: Enter adds), else the field its body marks, its
- * first form field (New plan, Project settings) or the focused action.
+ * first form field (New plan; in Settings, of the tab that shows) or the focused action.
  */
 function initialFocus(dialog: HTMLDialogElement, actions: readonly DialogAction[]): HTMLElement | null {
   const action = dialog.querySelector<HTMLElement>('.dialog-actions [data-autofocus]:not(:disabled)');
   if (action && actions.some((a) => a.focus)) return action;
   return (
     dialog.querySelector<HTMLElement>('.dialog-body [data-autofocus]') ??
-    dialog.querySelector<HTMLElement>('.dialog-body input:not(:disabled), .dialog-body select, .dialog-body textarea') ??
+    dialog.querySelector<HTMLElement>('.dialog-body :is(input:not(:disabled), select, textarea):not([hidden] *)') ??
     action
   );
 }
@@ -73,6 +74,12 @@ export function Dialog({
       ref={ref}
       className={className}
       aria-labelledby={titleId}
+      onKeyDownCapture={(e) => {
+        // The Enter that opened it, held down, doesn't answer it too.
+        if (e.key !== 'Enter' || !e.repeat) return;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onCancel();
@@ -87,6 +94,7 @@ export function Dialog({
           </button>
         ))}
       </div>
+      <ToastHost inDialog />
     </dialog>
   );
 }

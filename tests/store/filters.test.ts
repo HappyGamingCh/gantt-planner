@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { addTask, deleteSelected, editTask, linkSelected, moveSelected, unlinkSelected } from '../../src/store/edit';
-import { matches, rowsOf, shownRows, shownSelection } from '../../src/store/selectors';
+import { filterNames, matches, rowsOf, shownRows, shownSelection } from '../../src/store/selectors';
 import { NO_FILTERS, revealTask, select, setFilters, useStore } from '../../src/store/store';
 import { makeProject, makeTask } from '../engine/helpers';
 import { ids, load, state, task } from './editHelpers';
@@ -127,5 +127,32 @@ describe('search — SPEC §7.6', () => {
     expect(matches(row(24), search('24'))).toBe(true);
     expect(matches(row(24), search('#2'))).toBe(false);
     expect(matches(row(3, '#3 pump'), search('#3 p'))).toBe(true); // names still match as typed
+  });
+
+  it('several spaces between two words count as one, as in the names (§4.7)', () => {
+    expect(matches(row(7, 'Flush pump P-1'), search('flush  pump'))).toBe(true);
+    expect(matches(row(7, 'Flush pump P-1'), search(' pump   P-1 '))).toBe(true);
+    expect(matches(row(7, 'Flush pump P-1'), search('flushpump'))).toBe(false);
+  });
+});
+
+describe('the names the Filter offers — SPEC §7.6', () => {
+  it('leaves out a name typed only on a major task’s row, which would find nothing; one already chosen stays, to be taken off', () => {
+    load({
+      ...plan(),
+      tasks: [
+        makeTask(1, { name: 'Pump works', level: 1, assigned: ['Crew Z', 'Crew B'] }),
+        makeTask(2, { level: 2, assigned: ['Crew A'] }),
+        makeTask(3, { level: 2, assigned: ['crew a', 'Crew B'] }),
+      ],
+      resources: [{ name: 'Vendor C' }],
+    });
+    const offered = (chosen: string[]) => filterNames(state().plan!, state().result, chosen);
+    expect(offered([])).toEqual(['Vendor C', 'Crew A', 'Crew B']);
+    expect(offered(['crew z'])).toEqual(['Vendor C', 'Crew A', 'Crew B', 'Crew Z']);
+    for (const name of offered([])) {
+      setFilters({ assignees: [name.toLowerCase()] });
+      expect(shown().length > 0).toBe(name !== 'Vendor C'); // a resource without tasks is offered as before
+    }
   });
 });

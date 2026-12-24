@@ -1,89 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { sampleBytes, toArrayBuffer } from '../../scripts/fixtures';
-import { computePlan } from '../../src/engine/compute';
 import type { Task } from '../../src/engine/types';
-import { conditionalFormatsOf, loadWorkbook, mergesOf, tablesOf, validationsOf, workbookBytes, type Workbook } from '../../src/excel/exceljs';
-import { readPlan } from '../../src/excel/read';
+import { loadWorkbook, mergesOf, validationsOf, type Workbook } from '../../src/excel/exceljs';
 import { findSheet } from '../../src/excel/schema';
-import { scanFile } from '../../src/excel/unsupported';
-import { writePlan } from '../../src/excel/write';
-import { NOW, TODAY, bareTasks, fixture, read, reload, sampleWorkbook, save, taskCell, tasksSheet, templateWith } from './helpers';
+import { bareTasks, fixture, patched, raw, read, reload, save, savedBytes, savedParts, taskCell, tasksSheet, templateWith } from './helpers';
+import { all, cell } from './parts';
 import { patchZip, unzip } from './zip';
 
 const TASKS = 'xl/worksheets/sheet2.xml'; // the sample's Tasks sheet
 const newTask = (id: number, name = 'New task'): Task => ({ id, name, assigned: [], predecessorsText: '', plannedDuration: 1, progress: 0, remarks: '', extra: {} });
-
-/** Save as the app does and return the file's bytes. */
-async function savedBytes(wb: Workbook, r = read(wb)): Promise<Uint8Array> {
-  writePlan(wb, r.plan, computePlan(r.plan), r.layout, NOW);
-  return workbookBytes(wb);
-}
-
-describe('Excel tables — SPEC §3.5', () => {
-  /**
-   * The sample with Ctrl+T on its task list, as Excel writes it: no headerRowCount, the sheet's filter moved into the
-   * table. `filtered`: saved filtered on Assigned, the criteria in the table part and rows 3 and 4 hidden.
-   */
-  async function taskTableBytes(filtered = false): Promise<Uint8Array> {
-    const ws = tasksSheet(await sampleWorkbook());
-    const headers = (ws.getRow(1).values as unknown[]).slice(1).map(String);
-    const ref = `A1:T${ws.rowCount}`; // ID … Remarks, Area
-    const criteria = filtered ? '<filterColumn colId="2"><filters><filter val="ACME"/></filters></filterColumn>' : '';
-    const table =
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="TaskTable" displayName="TaskTable" ref="${ref}" totalsRowShown="0">` +
-      `<autoFilter ref="${ref}">${criteria}</autoFilter><tableColumns count="${headers.length}">${headers.map((h, i) => `<tableColumn id="${i + 1}" name="${h}"/>`).join('')}</tableColumns>` +
-      '<tableStyleInfo name="TableStyleMedium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/></table>';
-    return patchZip(await sampleBytes(), {
-      [TASKS]: (xml) =>
-        xml
-          .replace(/<autoFilter [^>]*\/>/, '')
-          .replace('</worksheet>', '<tableParts count="1"><tablePart r:id="rId9"/></tableParts></worksheet>')
-          .replace(/<row r="(3|4)"/g, filtered ? '<row r="$1" hidden="1"' : '<row r="$1"'),
-      'xl/worksheets/_rels/sheet2.xml.rels': (xml) =>
-        xml.replace('</Relationships>', '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>'),
-      '[Content_Types].xml': (xml) =>
-        xml.replace('</Types>', '<Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/></Types>'),
-      'xl/tables/table1.xml': () => table,
-    });
-  }
-  const withTaskTable = async (): Promise<Workbook> => loadWorkbook(toArrayBuffer(await taskTableBytes()));
-
-  it('are reported at load and asked about before the first Save', async () => {
-    const wb = await withTaskTable();
-    const permits = wb.addWorksheet('Permits');
-    permits.addTable({ name: 'PermitTable', ref: 'A1', headerRow: true, columns: [{ name: 'Permit' }, { name: 'Owner' }], rows: [['Hot work', 'Safety']] });
-    const r = read(wb);
-    expect(r.issues.map((i) => i.code)).toEqual(['W_EXCEL_TABLES']);
-    expect(r.issues[0]?.message).toContain('("TaskTable", "PermitTable")');
-    expect(r.converted).toEqual(['Excel tables (their cells stay, as normal ranges)']);
-  });
-
-  it('become normal ranges on Save: no table part, values and notes kept, the filter back on the sheet', async () => {
-    const wb = await withTaskTable();
-    expect(tablesOf(tasksSheet(wb)).map((t) => t.name)).toEqual(['TaskTable']);
-    const first = read(wb);
-    const bytes = await savedBytes(wb, first);
-    expect([...unzip(bytes).keys()].filter((name) => name.includes('tables/'))).toEqual([]);
-    const saved = await loadWorkbook(toArrayBuffer(bytes));
-    expect(tablesOf(tasksSheet(saved))).toEqual([]);
-    expect(tasksSheet(saved).autoFilter).toBe(`A1:U${tasksSheet(wb).rowCount}`); // the template's 20 columns and Area
-    expect(taskCell(saved, 1, 'variance').note).toBeTruthy(); // the header note (legacy drawing) is still there
-    const again = read(saved);
-    expect(again.plan.tasks.map((t) => [t.id, t.name, t.assigned])).toEqual(first.plan.tasks.map((t) => [t.id, t.name, t.assigned]));
-    expect(again.issues).toEqual([]);
-  });
-
-  it('a table saved filtered: its filter is found in the table part, and Save shows the rows it hid', async () => {
-    const bytes = await taskTableBytes(true);
-    const wb = await loadWorkbook(toArrayBuffer(bytes));
-    expect(tasksSheet(wb).getRow(3).hidden).toBe(true);
-    const r = readPlan(wb, TODAY, (await scanFile(bytes)).filtered);
-    expect(r.issues.map((i) => i.code)).toEqual(['W_EXCEL_TABLES', 'W_EXCEL_FILTER']);
-    const saved = await save(wb, r);
-    expect(tablesOf(tasksSheet(saved))).toEqual([]);
-    expect([3, 4].map((n) => tasksSheet(saved).getRow(n).hidden)).toEqual([false, false]);
-  });
-});
+const open = (bytes: Uint8Array): Promise<Workbook> => loadWorkbook(toArrayBuffer(bytes));
 
 describe('merged cells in Tasks — SPEC §4.7, §4.8', () => {
   /** Tasks 1–5; Assigned D3:D5 (tasks 2–4) merged as ACME, task 5 NDT2. */
@@ -107,7 +33,7 @@ describe('merged cells in Tasks — SPEC §4.7, §4.8', () => {
     const r = read(await mergedAssigned());
     expect(r.plan.tasks.map((t) => t.assigned)).toEqual([[], ['ACME'], ['ACME'], ['ACME'], ['NDT2']]);
     expect(r.issues.map((i) => i.message)).toEqual(['Merged cells in Tasks (D3:D5) will be split when you save; each task keeps its own value']);
-    expect(r.converted).toEqual(['merged cells in Tasks (each task keeps its value)']);
+    expect(r.splits).toBe(true); // the first Save asks (§3.5)
   });
 
   it('an edit, a delete or a move lands on its own task', async () => {
@@ -176,29 +102,63 @@ describe('merged cells in Tasks — SPEC §4.7, §4.8', () => {
   });
 });
 
+describe('text that a merge hides — SPEC §4.7, §4.8', () => {
+  it('is removed with the merge, and the load says so; a copy of what the merge shows is no such text', async () => {
+    const text = (address: string, value: string) => `<c r="${address}" t="inlineStr"><is><t>${value}</t></is></c>`;
+    const { wb } = await patched({
+      [TASKS]: (xml) =>
+        ['D3', 'D4', 'S3', 'S4', 'S5'] // Assigned merged over two tasks that both had their crew; Remarks over three, one had a text
+          .reduce((x, address) => x.replace(cell(x, address) ?? /$^/, ''), xml)
+          .replace(/(<c r="C3"[\s\S]*?<\/c>)/, `$1${text('D3', 'Crew A')}`)
+          .replace(/(<c r="C4"[\s\S]*?<\/c>)/, `$1${text('D4', 'Crew A')}`)
+          .replace(/(<c r="R4"[\s\S]*?<\/c>)/, `$1${text('S4', 'Ask for the old valve')}`)
+          .replace('<autoFilter', '<mergeCells count="2"><mergeCell ref="D3:D4"/><mergeCell ref="S3:S5"/></mergeCells><autoFilter'),
+    });
+    const shown = (r: ReturnType<typeof read>) => r.plan.tasks.slice(1, 3).map((t) => `${t.assigned.join()} / ${t.remarks}`);
+    const r = read(wb);
+    const again = read(await open(await savedBytes(wb, r)));
+    expect([r.issues.map((i) => i.message), shown(r), shown(again)]).toEqual([
+      ['Merged cells in Tasks (D3:D4, S3:S5) will be split when you save; each task keeps its own value. Text hidden under them is removed: S4'],
+      ['Crew A / ', 'Crew A / '],
+      ['Crew A / ', 'Crew A / '],
+    ]);
+  });
+});
+
 describe('an Excel filter — SPEC §3.5, §4.8', () => {
   /** The sample saved by Excel while filtered on Assigned: rows 3 and 4 hidden by the filter. */
   const filteredBytes = async () =>
     patchZip(await sampleBytes(), {
       [TASKS]: (xml) =>
         xml
-          .replace(/<autoFilter ref="([^"]+)"\/>/, '<autoFilter ref="$1"><filterColumn colId="2"><filters><filter val="ACME"/></filters></filterColumn></autoFilter>')
+          .replace('<sheetFormatPr', '<sheetPr filterMode="1"/><sheetFormatPr')
+          .replace(/<autoFilter ref="[^"]+"\/>/, '<autoFilter ref="A1:U26"><filterColumn colId="2"><filters><filter val="ACME"/></filters></filterColumn></autoFilter>')
           .replace(/<row r="(3|4)"/g, '<row r="$1" hidden="1"'),
     });
 
-  it('shows the rows it hid once Save drops it, and says so at load', async () => {
-    const bytes = await filteredBytes();
-    const wb = await loadWorkbook(toArrayBuffer(bytes));
+  it('Save clears it and shows the rows it hid, and the app says so at load', async () => {
+    const wb = await open(await filteredBytes());
     expect(tasksSheet(wb).getRow(3).hidden).toBe(true);
-    const r = readPlan(wb, TODAY, (await scanFile(bytes)).filtered);
+    const r = read(wb);
     expect(r.issues.map((i) => [i.code, i.severity])).toEqual([['W_EXCEL_FILTER', 'info']]);
-    expect(r.converted).toEqual([]);
-    const saved = await save(wb, r);
-    expect([3, 4].map((n) => tasksSheet(saved).getRow(n).hidden)).toEqual([false, false]);
+    expect(r.splits).toBe(false);
+    const xml = unzip(await savedBytes(wb, r)).get(TASKS)!;
+    expect(/<autoFilter[^>]*>/.exec(xml)?.[0]).toBe('<autoFilter ref="A1:U26"/>'); // the filter buttons stay
+    expect(xml).not.toMatch(/filterColumn|filterMode|<row [^>]*hidden/);
+  });
+
+  it.each([
+    ['the filter of a custom view', '', '<customSheetViews><customSheetView guid="{0A}" filter="1"><autoFilter ref="A1:U26"><filterColumn colId="13"><filters><filter val="Late"/></filters></filterColumn></autoFilter></customSheetView></customSheetViews>'],
+    ['a filter arrow that is only hidden', '<filterColumn colId="0" hiddenButton="1"/>', ''],
+  ])('%s is none: it stays, and so do the rows hidden by hand', async (_, arrow, views) => {
+    const { wb } = await patched({ [TASKS]: (xml) => xml.replace(/<autoFilter ref="[^"]+"\/>/, `<autoFilter ref="A1:U26">${arrow}</autoFilter>${views}`).replace('<row r="5"', '<row r="5" hidden="1"') });
+    const { issues } = read(wb);
+    const xml = (await savedParts(wb, (tasks) => [...tasks, newTask(26)])).get(TASKS);
+    expect([issues, all(xml, /<row r="(\d+)"[^>]*hidden="1"/g), xml!.includes(`${arrow ? `<autoFilter ref="A1:U27">${arrow}</autoFilter>` : '<autoFilter ref="A1:U27"/>'}${views}`)]).toEqual([[], ['5'], true]);
   });
 
   it('a row hidden by hand in a sheet without a filter stays hidden, with its task', async () => {
-    const wb = await sampleWorkbook();
+    const wb = await raw(await sampleBytes());
     tasksSheet(wb).getRow(3).hidden = true; // task 2
     const file = await reload(wb);
     const r = read(file);
@@ -216,20 +176,22 @@ describe('notes and row groups travel with their task — SPEC §4.8', () => {
     const first = read(wb);
     const swapped = [...first.plan.tasks];
     [swapped[7], swapped[8]] = [swapped[8]!, swapped[7]!];
-    let saved = await save(wb, { ...first, plan: { ...first.plan, tasks: swapped } });
+    const bytes = await savedBytes(wb, { ...first, plan: { ...first.plan, tasks: swapped } });
+    let saved = await raw(bytes);
     expect([9, 10].map((n) => [taskCell(saved, n, 'id').value, hasNote(saved, n)])).toEqual([
       [9, true],
       [8, false],
     ]);
 
-    const r = read(saved);
+    const file = await open(bytes);
+    const r = read(file);
     r.plan.tasks = [newTask(27), ...r.plan.tasks.filter((t) => t.id !== 9)];
-    saved = await save(saved, r);
+    saved = await raw(await savedBytes(file, r));
     expect(Array.from({ length: 27 }, (_, i) => i + 2).filter((n) => hasNote(saved, n))).toEqual([]);
   });
 
   it('a row keeps its outline level with its hidden state; a new task joins the group above it', async () => {
-    const wb = await sampleWorkbook();
+    const wb = await raw(await sampleBytes());
     const ws = tasksSheet(wb);
     for (let n = 16; n <= 20; n++) Object.assign(ws.getRow(n), { outlineLevel: 1, hidden: true });
     ws.properties.outlineLevelRow = 1;
@@ -253,45 +215,44 @@ describe('notes and row groups travel with their task — SPEC §4.8', () => {
   });
 });
 
-describe('ranges over the task rows follow them — SPEC §4.3, §4.8', () => {
-  it('conditional formats and the print area grow and shrink with the task block; other ranges stay', async () => {
-    const wb = await fixture('excel-saved.xlsx'); // 26 tasks: rows 2–27, a conditional format on P2:P27
+describe('ranges over the task rows follow them — SPEC §4.8', () => {
+  it('conditional formats and the print area grow and shrink with the tasks; other ranges stay', async () => {
+    const wb = await raw(await savedBytes(await fixture('excel-saved.xlsx'))); // 26 tasks: rows 2–27, a conditional format on P2:P27
     tasksSheet(wb).pageSetup.printArea = 'A1:R27';
+    const ranges = async (bytes: Uint8Array) => [
+      ...[...unzip(bytes).get(TASKS)!.matchAll(/<conditionalFormatting sqref="([^"]*)"/g)].map((m) => m[1]),
+      tasksSheet(await raw(bytes)).pageSetup.printArea,
+    ];
     const file = await reload(wb);
     const r = read(file);
     r.plan.tasks.splice(3, 0, newTask(27), newTask(28), newTask(29));
-    let saved = await save(file, r);
-    expect(conditionalFormatsOf(tasksSheet(saved)).map((cf) => cf.ref)).toEqual(['P2:P30']);
-    expect(tasksSheet(saved).pageSetup.printArea).toBe('A1:R30');
+    expect(await ranges(await savedBytes(file, r))).toEqual(['P2:P30', 'A1:R30']);
 
-    const shorter = read(saved);
-    shorter.plan.tasks = shorter.plan.tasks.slice(0, 22).map((t) => ({ ...t, predecessorsText: '' }));
-    saved = await save(saved, shorter);
-    expect(conditionalFormatsOf(tasksSheet(saved)).map((cf) => cf.ref)).toEqual(['P2:P23']);
-    expect(tasksSheet(saved).pageSetup.printArea).toBe('A1:R23');
+    r.plan.tasks = r.plan.tasks.slice(0, 22).map((t) => ({ ...t, predecessorsText: '' })); // the second Save of the session
+    expect(await ranges(await savedBytes(file, r))).toEqual(['P2:P23', 'A1:R23']);
 
-    tasksSheet(saved).pageSetup.printArea = 'A1:R1000';
-    saved = await save(saved);
-    expect(tasksSheet(saved).pageSetup.printArea).toBe('A1:R1000');
+    tasksSheet(wb).pageSetup.printArea = 'A1:R1000';
+    expect((await ranges(await savedBytes(await reload(wb), r))).at(-1)).toBe('A1:R1000');
   });
 
   it('the header filter widens to columns added on the right, but a filter the user removed stays removed', async () => {
-    const wb = templateWith([{ ID: 1, Task: 'A', 'Planned Duration': 1 }]);
-    const r = read(wb);
-    r.plan.tasks[0]!.extra = { Area: 'Furnace' };
-    expect(tasksSheet(await save(wb, r)).autoFilter).toBe('A1:U1');
-
-    const none = bareTasks(['ID', 'Task'], [[1, 'A']]);
-    expect(tasksSheet(await save(none)).autoFilter).toBeFalsy();
+    const filterOf = async (wb: Workbook, r = read(wb)) => tasksSheet(await raw(await savedBytes(wb, r))).autoFilter;
+    const made = templateWith([{ ID: 1, Task: 'A', 'Planned Duration': 1 }]);
+    for (const wb of [made, await reload(made)]) {
+      const r = read(wb);
+      r.plan.tasks[0]!.extra = { Area: 'Furnace' };
+      expect(await filterOf(wb, r)).toBe('A1:U1');
+    }
+    expect(await filterOf(await reload(bareTasks(['ID', 'Task'], [[1, 'A']])))).toBeFalsy();
   });
 
   it('a drop-down that covered every task row reaches the new ones', async () => {
     const wb = bareTasks(['ID', 'Task', 'Assigned'], [[1, 'A', 'X'], [2, 'B', 'Y']]);
     validationsOf(tasksSheet(wb)).add('C2:C3', { type: 'list', allowBlank: true, formulae: ['"X,Y"'] });
-    const file = await reload(wb); // one rule per cell, as ExcelJS loads a file
+    const file = await reload(wb);
     const r = read(file);
     r.plan.tasks.push(newTask(3), newTask(4));
-    const saved = await save(file, r);
-    expect(['C4', 'C5'].map((a) => validationsOf(tasksSheet(saved)).model[a]?.type)).toEqual(['list', 'list']);
+    const saved = await raw(await savedBytes(file, r));
+    expect(['C4', 'C5', 'C6'].map((a) => validationsOf(tasksSheet(saved)).model[a]?.type)).toEqual(['list', 'list', undefined]);
   });
 });

@@ -3,11 +3,11 @@ import { useEffect } from 'react';
 import { init } from './store/files';
 import { syncView, useStore, viewOfHash } from './store/store';
 import { BusyOverlay } from './ui/common/BusyOverlay';
-import { useDateBoxClipboard } from './ui/common/dateBox';
+import { useDateBoxClipboard, useDateBoxTyping } from './ui/common/dateBox';
 import { Dialogs } from './ui/common/Dialogs';
 import { ToastHost } from './ui/common/Toast';
 import { useDocumentTitle } from './ui/common/documentTitle';
-import { useDropToOpen, useShortcuts, useUnsavedGuard } from './ui/common/windowEvents';
+import { useDoubleClicks, useDropToOpen, useFields, useKeyboardKept, useShortcuts, useUnsavedGuard } from './ui/common/windowEvents';
 import { EmptyState } from './ui/empty/EmptyState';
 import { MainView } from './ui/main/MainView';
 import { GanttPrint } from './ui/print/GanttPrint';
@@ -18,8 +18,12 @@ export function App() {
   const view = useStore((s) => s.view);
   const dragging = useDropToOpen();
   useShortcuts();
+  useFields();
+  useKeyboardKept();
+  useDoubleClicks();
   useUnsavedGuard();
   useDateBoxClipboard();
+  useDateBoxTyping();
   useDocumentTitle();
   useEffect(() => {
     void init();

@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { computePlan } from '../../src/engine/compute';
 import type { CellValue, DataValidation } from '../../src/excel/exceljs';
 import { validationsOf } from '../../src/excel/exceljs';
-import { isOldDurationRule } from '../../src/excel/template';
-import { read, reload, save, taskCell, tasksSheet, templateWith } from './helpers';
+import { isDurationRule } from '../../src/excel/template';
+import { raw, read, reload, save, savedBytes, taskCell, tasksSheet, templateWith } from './helpers';
 
 const at = (y: number, m: number, d: number, h = 0) => new Date(Date.UTC(y, m - 1, d, h));
 const MON = at(2026, 11, 2);
@@ -107,39 +107,30 @@ describe('writing half days (§4.8)', () => {
 });
 
 describe('Planned Duration validation (§4.8)', () => {
-  const durationRules = (wb: ReturnType<typeof templateWith>) => {
-    const rules = validationsOf(tasksSheet(wb)).model;
-    return Object.entries(rules).filter(([address, rule]) => /^G\d+$/.test(address) && rule);
+  /** The rules on Planned Duration in the file Save makes of one whose rule on every row is `rule`. */
+  const savedRules = async (rule: DataValidation) => {
+    const wb = templateWith([{ ID: 1, Task: 'A', 'Planned Start': MON, 'Planned Duration': 0.5 }]);
+    const { model } = validationsOf(tasksSheet(wb));
+    for (const key of Object.keys(model)) if (key.startsWith('G')) model[key] = rule;
+    const rules = validationsOf(tasksSheet(await raw(await savedBytes(await reload(wb))))).model;
+    return Object.entries(rules).flatMap(([address, r]) => (/^G\d+$/.test(address) ? [r] : []));
   };
 
   it("replaces the old template's whole-number rule with the decimal one", async () => {
-    let wb = templateWith([{ ID: 1, Task: 'A', 'Planned Start': MON, 'Planned Duration': 0.5 }]);
-    const model = validationsOf(tasksSheet(wb)).model;
-    for (const key of Object.keys(model)) if (key.startsWith('G')) model[key] = OLD_RULE; // a file from before half days
-    wb = await reload(wb);
-    expect(durationRules(wb).every(([, rule]) => isOldDurationRule(rule))).toBe(true);
-    const saved = await save(wb);
-    const rules = durationRules(saved);
+    const rules = await savedRules(OLD_RULE); // a file from before half days
     expect(rules.length).toBeGreaterThan(900);
-    for (const [, rule] of rules) expect(rule).toMatchObject({ type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], error: 'Enter working days, in steps of 0.5 (0 = milestone).' });
+    for (const rule of rules) expect(rule).toMatchObject({ type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], error: 'Enter working days, in steps of 0.5 (0 = milestone).' });
   });
 
   it('keeps a rule the user made on Planned Duration', async () => {
-    const mine: DataValidation = { ...OLD_RULE, operator: 'between', formulae: [0, 30], error: 'At most 30 days' };
-    let wb = templateWith([{ ID: 1, Task: 'A', 'Planned Start': MON, 'Planned Duration': 2 }]);
-    const model = validationsOf(tasksSheet(wb)).model;
-    for (const key of Object.keys(model)) if (key.startsWith('G')) model[key] = mine;
-    wb = await reload(wb);
-    const saved = await save(wb);
-    for (const [, rule] of durationRules(saved)) expect(rule).toMatchObject({ type: 'whole', operator: 'between', formulae: [0, 30], error: 'At most 30 days' });
+    const rules = await savedRules({ ...OLD_RULE, operator: 'between', formulae: [0, 30], error: 'At most 30 days' });
+    expect(rules.length).toBeGreaterThan(900);
+    for (const rule of rules) expect(rule).toMatchObject({ type: 'whole', operator: 'between', formulae: [0, 30], error: 'At most 30 days' });
   });
 
-  it('recognises only the exact old rule', () => {
-    expect(isOldDurationRule(OLD_RULE)).toBe(true);
-    expect(isOldDurationRule({ ...OLD_RULE, formulae: ['0'] as unknown as number[] })).toBe(true); // as some readers give it
-    expect(isOldDurationRule({ ...OLD_RULE, error: 'Whole days please' })).toBe(false);
-    expect(isOldDurationRule({ ...OLD_RULE, type: 'decimal' })).toBe(false);
-    expect(isOldDurationRule({ ...OLD_RULE, formulae: [1] })).toBe(false);
-    expect(isOldDurationRule(undefined)).toBe(false);
+  it("knows the app's own rules by their message", () => {
+    expect(isDurationRule(OLD_RULE)).toBe(true);
+    expect(isDurationRule({ ...OLD_RULE, error: 'Whole days please' })).toBe(false);
+    expect(isDurationRule(undefined)).toBe(false);
   });
 });

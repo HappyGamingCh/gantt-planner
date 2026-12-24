@@ -1,6 +1,7 @@
 // Popover editors (SPEC §7.7): Assigned (chips) and Progress (Track). Enter saves and moves down, Tab saves and moves
 // right, Esc cancels; leaving the popover (a click elsewhere, Ctrl+S) saves what was typed.
 import { useRef, useState, type KeyboardEvent } from 'react';
+import { showToast } from '../../store/store';
 import { addNames } from '../common/assignees';
 import { AssigneeInput } from '../common/AssigneeInput';
 import { parseProgress } from '../common/numbers';
@@ -17,9 +18,11 @@ export function AssignedEditor({ row, seed, anchor, suggestions, onCommit, onCan
     latest.current = next;
     setNames(next);
   };
-  const leave = () => finish(addNames(latest.current, pending.current, suggestions));
+  // The names the cell has already: nothing to save (§8), also where the file repeats one.
+  const save = (next: string[], move?: Move) => finish(next.join('\n') === row.task.assigned.join('\n') ? undefined : next, move);
+  const leave = () => save(addNames(latest.current, pending.current, suggestions));
   // Scrolled away from: the chips are saved, but half-typed text never becomes a name the user didn't see added.
-  const lost = () => finish(latest.current);
+  const lost = () => save(latest.current);
   return (
     <Floating anchor={anchor} className="cell-pop" role="dialog" label="Assigned" onLeave={leave} onAnchorLost={lost}>
       <AssigneeInput
@@ -30,7 +33,7 @@ export function AssignedEditor({ row, seed, anchor, suggestions, onCommit, onCan
           pending.current = text;
         }}
         onChange={change}
-        onDone={(next, move) => finish(next, move)}
+        onDone={save}
         onCancel={cancel}
         autoFocus
       />
@@ -57,6 +60,14 @@ export function ProgressEditor({ row, seed, anchor, onCommit, onCancel }: Editor
     const { value, error } = parseProgress(latest.current);
     if (!error) save(value, move);
   };
+  // A click elsewhere or Ctrl+S with a percent that can't be saved: the cell keeps its own, and says so. Not cancel(): it
+  // gives the grid the focus at once, and the click would then take it to the page.
+  const leave = () => {
+    const { error } = parseProgress(latest.current);
+    if (!error) return saveTyped();
+    showToast(`${error} — the cell was not changed.`);
+    finish(undefined);
+  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -80,7 +91,7 @@ export function ProgressEditor({ row, seed, anchor, onCommit, onCancel }: Editor
         className="cell-pop"
         role="dialog"
         label="Progress"
-        onLeave={() => (parseProgress(latest.current).error ? cancel() : saveTyped())}
+        onLeave={leave}
         onAnchorLost={cancel}
       >
         <div onKeyDown={onKeyDown}>

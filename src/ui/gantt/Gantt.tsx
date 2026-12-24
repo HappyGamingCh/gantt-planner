@@ -9,6 +9,7 @@ import type { Calendar } from '../../engine/calendar';
 import type { Holiday, ISODate, Project } from '../../engine/types';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { openDrawer, select } from '../../store/store';
+import { actualFinishOf } from '../common/cellText';
 import type { Point } from './arrows';
 import { barPaint, LABEL_DX, Links, MarkLabel, PlanMark, SummaryMark, TrackMark, type MarkProps } from './bars';
 import { DragGhost, DragTip, useBarDrag } from './drag';
@@ -23,7 +24,10 @@ export const LABEL_ROOM = 160;
 
 /** Every date a row draws, for the visible range. */
 export function rowDates(rows: Row[]): ISODate[] {
-  return rows.flatMap(({ task, r }) => [r.plannedStart, r.plannedFinish, r.forecastStart, r.forecastFinish, ...(r.actualStart ? [r.actualStart] : []), ...(task.actualFinish ? [task.actualFinish] : [])]);
+  return rows.flatMap((row) => {
+    const { r } = row;
+    return [r.plannedStart, r.plannedFinish, r.forecastStart, r.forecastFinish, r.actualStart, actualFinishOf(row)].filter((d) => d !== undefined);
+  });
 }
 
 /** The task whose arrows are highlighted: the hovered bar's while its row is still shown, else the last selected. */
@@ -158,6 +162,7 @@ export function Gantt({ rows, mode, scale, calendar, rowHeight, statusDate, stat
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onPointerMove={onPointerMove}
+        onPointerOver={onPointerMove} // all a browser sends when the bars move under a resting pointer (the wheel)
         onPointerLeave={onPointerLeave}
       >
         <Lanes rows={rows} rowHeight={rowHeight} width={width} drawn={drawn} holidays={visibleHolidays} workingDays={workingDays} selection={selection} />

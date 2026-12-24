@@ -1,21 +1,22 @@
 // New tasks from the clipboard (SPEC §7.15, §8 Paste tasks): the rows of a pasted table or list, and tasks copied in the
 // plan. addedRows and addedCopies are pure: the Paste dialog shows the very plan the paste makes.
-import type { Calendar } from '../engine/calendar';
-import { computePlan, planCalendar } from '../engine/compute';
+import type { Calendar, Slot } from '../engine/calendar';
+import { planCalendar } from '../engine/compute';
 import { hoursPerDayOf } from '../engine/hours';
 import { parsePredecessors } from '../engine/links';
-import { finishSlotOf, slotStartTime } from '../engine/schedule';
+import { finishSlotOf, slotStartTime, startSlotOf } from '../engine/schedule';
 import type { ComputeResult, ISODate, Plan, Task } from '../engine/types';
 import type { PastedDate } from '../excel/pastedDates';
 import type { PastedRow } from '../excel/pastedTable';
 import { addNames } from '../ui/common/assignees';
-import { formatDate, plural } from '../ui/common/format';
-import { insertTasks, NEW_TASK, newStart, newTask, nextId, pastedLevels, pastePlace, type Place } from './insert';
-import { levelsOf } from './outlineOps';
+import { formatDate, plural, withClock } from '../ui/common/format';
+import { firstOpenSlot, insertTasks, NEW_TASK, newStart, newTask, nextId, pastedLevels, pastePlace, type Place } from './insert';
+import { hasOutline, levelsOf, withLevels } from './outlineOps';
+import { plannedPlaces, type PlannedPlace } from './places';
 import { linksOf, renumberLinks, textOf } from './predecessors';
 import { assigneeKey, assigneeNames, shownIds } from './selectors';
 import { useStore, type CopiedTask, type State } from './store';
-import { commit, undoToast } from './undo';
+import { commit, shownPlan, undoToast } from './undo';
 
 const { getState: get } = useStore;
 
@@ -32,8 +33,10 @@ export interface Added {
   filled?: Task;
   /** Links left out: unreadable, to no single pasted task, or (copies) to a task that is gone or would start one too early. */
   linksLeftOut: number;
-  /** Track mode: the day the earliest copy was moved to, the others with it (R, §5.6). */
-  movedTo?: ISODate;
+  /** Those of a table or a list that can't be read. */
+  linksUnread?: number;
+  /** Track mode: when the earliest copy starts now, the others moved with it (R, §5.6); an hours plan's with its time. */
+  movedTo?: { date: ISODate; time?: number };
 }
 
 const NONE: ReadonlySet<number> = new Set();
@@ -57,18 +60,28 @@ function roomFor(count: number, place: Place, { plan, maxIdEver }: Now, copied: 
   const first = nextId(plan, maxIdEver);
   const ids = Array.from({ length: count }, (_, i) => first + i);
   const above = plan.tasks[place.index - 1];
-  if (!above || copied.has(above.id) || levelsOf(plan.tasks)[place.index - 1] !== place.level || !isUntouched(plan, above)) return { tasks: plan.tasks, place, ids };
-  return { tasks: plan.tasks.filter((t) => t !== above), place: { ...place, index: place.index - 1 }, ids: [above.id, ...ids.slice(0, -1)], filled: above };
+  const levels = levelsOf(plan.tasks);
+  if (!above || copied.has(above.id) || levels[place.index - 1] !== place.level || !isUntouched(plan, above)) return { tasks: plan.tasks, place, ids };
+  // A row with a blank Level can have it from the row that goes: each keeps its own.
+  const kept = hasOutline(plan.tasks) ? withLevels(plan.tasks, levels) : plan.tasks;
+  return { tasks: kept.filter((t) => t.id !== above.id), place: { ...place, index: place.index - 1 }, ids: [above.id, ...ids.slice(0, -1)], filled: above };
 }
 
 const NOON = 12 * 60;
 
-/** A pasted row's planned fields. A Finish without a Start is where the task ends; without a Duration it takes the days between them, or 1. */
+/**
+ * A pasted row's planned fields. A Finish without a Start is where the task ends. Without a Duration it takes the days
+ * between its own two dates, whatever start its links give it (at one and the same time: a milestone), or 1.
+ */
 function plannedOf({ start, finish, duration }: PastedRow, cal: Calendar): Partial<Task> {
   const hours = cal.time.unit === 'Hours';
-  const startAt = ({ date, time }: PastedDate): Partial<Task> => ({ plannedStart: date, ...(hours ? { plannedStartTime: time } : time === NOON ? { plannedStartPM: true } : {}) });
+  // Its half or time as well, or none: the start an added task has here (newStart) can be an afternoon.
+  const startAt = ({ date, time }: PastedDate): Partial<Task> => ({ plannedStart: date, ...(hours ? { plannedStartTime: time } : { plannedStartPM: time === NOON || undefined }) });
   if (start && finish && duration === undefined) {
-    return { ...startAt(start), plannedDuration: undefined, plannedFinish: finish.date, ...(hours ? { plannedFinishTime: finish.time } : finish.time === NOON ? { plannedFinishMidday: true } : {}) };
+    const counts = (time: number | undefined) => (hours ? time !== undefined : time === NOON); // a days plan has only midday
+    const atOnce = start.date === finish.date && start.time === finish.time && counts(start.time);
+    const slots = cal.countSlots(startSlotOf(cal, start.date, start.time === NOON, start.time), finishSlotOf(cal, finish.date, finish.time === NOON, finish.time));
+    return { ...startAt(start), plannedDuration: atOnce ? 0 : slots > 0 ? cal.amountOf(slots) : 1 };
   }
   if (start || !finish) return { ...(start ? startAt(start) : {}), plannedDuration: duration ?? 1 };
   const slots = cal.slotsOf(duration ?? 1);
@@ -90,7 +103,7 @@ export function addedRows(now: Now, rows: readonly PastedRow[]): Added {
   rows.forEach(({ no }, i) => {
     if (no !== undefined) taskOf.set(no, taskOf.has(no) || isMajorIn(levels, i) ? null : ids[i]!);
   });
-  let linksLeftOut = 0;
+  let [linksLeftOut, linksUnread] = [0, 0];
   const linksOfRow = (row: PastedRow, i: number) => {
     const tokens = parsePredecessors(row.predecessors, hoursPerDayOf(plan.project.time));
     const kept = tokens.flatMap((t) => {
@@ -98,11 +111,12 @@ export function addedRows(now: Now, rows: readonly PastedRow[]): Added {
       return t.link && predId && predId !== ids[i] ? [{ ...t, link: { ...t.link, predId } }] : [];
     });
     linksLeftOut += tokens.length - kept.length;
+    linksUnread += tokens.filter((t) => !t.link).length;
     return textOf(kept);
   };
 
   const cal = planCalendar(plan);
-  const start = newStart(plan, result, place.below ?? place.inside);
+  const start = newStart(plan, result, filled ?? place.below ?? place.inside);
   const names = assigneeNames(plan);
   const added = rows.map(
     (row, i): Task => ({
@@ -115,7 +129,7 @@ export function addedRows(now: Now, rows: readonly PastedRow[]): Added {
       ...plannedOf(row, cal),
     }),
   );
-  return { plan: { ...plan, tasks: insertTasks(tasks, place, added, levels) }, ids, place, filled, linksLeftOut };
+  return { plan: { ...plan, tasks: insertTasks(tasks, place, added, levels) }, ids, place, filled, linksLeftOut, linksUnread };
 }
 
 /**
@@ -146,23 +160,42 @@ export function addedCopies(now: Now, copied: readonly CopiedTask[]): Added {
   const planWith = (days: number): Plan => {
     const added = copied.map(({ id: _id, level: _level, tracked: _tracked, ...values }, i): Task => {
       const plannedStart = days > 0 ? cal.addWorkdays(values.plannedStart, days) : values.plannedStart;
-      return { ...newTask(plan, ids[i]!, plannedStart), ...values, plannedStart, assigned: [...values.assigned], extra: { ...values.extra }, predecessorsText: links[i]! };
+      return { ...newTask(plan, ids[i]!, { plannedStart }), ...values, plannedStart, assigned: [...values.assigned], extra: { ...values.extra }, predecessorsText: links[i]! };
     });
     return { ...plan, tasks: insertTasks(tasks, place, added, levels) };
   };
   if (plan.project.mode === 'Plan') return { plan: planWith(0), ids, place, filled, linksLeftOut };
 
-  const earliest = cal.nextWorkday(plan.project.statusDate);
-  const first = copied
-    .filter((_, i) => !isMajorIn(levels, i))
-    .map((c) => cal.snapForward(c.plannedStart))
-    .sort()[0]!;
-  const days = first < earliest ? cal.workdayDiff(first, earliest) : 0;
-  // A link to work outside the copy can still start one before that day: it is left out.
-  const startOf = new Map(computePlan(planWith(days)).tasks.map((r) => [r.id, r.plannedStart]));
+  const R = firstOpenSlot(plan, cal);
+  /** The fewest working days that bring a start in slot `from` to R: each copy keeps its hour. */
+  const daysTo = (from: Slot) => Math.max(0, Math.ceil(cal.slotDiff(from, R) / cal.perDay));
   const isNew = new Set(ids);
-  links = links.map((text, i) => (startOf.get(ids[i]!)! < earliest ? without(text, (id) => !isNew.has(id)) : text));
-  return { plan: planWith(days), ids, place, filled, linksLeftOut, ...(days > 0 ? { movedTo: earliest } : {}) };
+  const timeOf = ({ values }: PlannedPlace) => values.plannedStartTime ?? 0;
+  /**
+   * The copies' places when all have moved by `days`, the earliest first: a task in the last hour of a day before a
+   * milestone at the end of it.
+   */
+  const placesAfter = (days: number) =>
+    [...plannedPlaces(planWith(days))].flatMap(([id, p]) => (isNew.has(id) ? [{ id, ...p }] : [])).sort((a, b) => a.slot - b.slot || timeOf(a) - timeOf(b));
+  const linkedCopies = (id: number) => parsePredecessors(links[ids.indexOf(id)]!, hoursPerDay).flatMap(({ link }) => (link && isNew.has(link.predId) ? [link.predId] : []));
+
+  const starts = copied.filter((_, i) => !isMajorIn(levels, i)).map((c) => cal.snapSlot(startSlotOf(cal, c.plannedStart, c.plannedStartPM, c.plannedStartTime)));
+  const before = daysTo(Math.min(...starts));
+  // A link to work outside the copy can still start one before R, its own or that of a copy it hangs on: it is left out.
+  let dropped: boolean;
+  do {
+    const early = new Set(placesAfter(before).filter((p) => p.slot < R).map((p) => p.id));
+    for (const id of early) for (const pred of linkedCopies(id)) early.add(pred);
+    const kept = links.map((text, i) => (early.has(ids[i]!) ? without(text, (id) => !isNew.has(id)) : text));
+    dropped = kept.some((text, i) => text !== links[i]);
+    links = kept;
+  } while (dropped);
+  // Without it, a link with a lead inside the copy can: then all move on.
+  const days = before + daysTo(placesAfter(before)[0]!.slot);
+  const moved = planWith(days);
+  if (days === 0) return { plan: moved, ids, place, filled, linksLeftOut };
+  const { plannedStart, plannedStartTime } = placesAfter(days)[0]!.values;
+  return { plan: moved, ids, place, filled, linksLeftOut, movedTo: { date: plannedStart!, time: plannedStartTime } };
 }
 
 /** Sentences of a toast: each with one full stop between it and the next. */
@@ -178,10 +211,11 @@ function add({ plan, ids }: Added, message: string): void {
   if (commit(() => plan, { selection, anchor: ids[0]!, pinned: [...pinned, ...ids], reveal: reveal + 1, maxIdEver: Math.max(maxIdEver, ...ids), dialog: null })) undoToast(message);
 }
 
-/** The state as a paste needs it, or null without a plan. */
+/** The state as a paste needs it, with the plan every edit starts from; null without a plan. */
 export function pasteState(): Now | null {
   const s = get();
-  return s.plan && s.result ? { ...s, plan: s.plan, result: s.result } : null;
+  const plan = shownPlan();
+  return plan && s.result ? { ...s, plan, result: s.result } : null;
 }
 
 /** How many of these names the plan already has, any case. */
@@ -199,7 +233,7 @@ export function pasteRows(rows: readonly PastedRow[], { seen, leftOut }: { seen:
   const parts = [`${plural(rows.length, 'task')} added${insideText(added.place)}`];
   if (known > 0) parts.push(rows.length === 1 ? 'The plan already had a task with this name' : `${known} of these names ${known === 1 ? 'was' : 'were'} already in the plan`);
   if (added.linksLeftOut > 0) parts.push(`${plural(added.linksLeftOut, 'link')} left out`);
-  if (leftOut > 0) parts.push(`${plural(leftOut, 'row')} without a name left out`);
+  if (leftOut > 0) parts.push(`${plural(leftOut, 'row')} without a task name left out`);
   add(added, sentences(parts));
 }
 
@@ -209,7 +243,10 @@ export function pasteCopies(copied: readonly CopiedTask[]): void {
   if (!now) return;
   const added = addedCopies(now, copied);
   const parts = [`${plural(copied.length, 'task')} added${insideText(added.place)}${copied.some((c) => c.tracked) ? ', without progress and actual dates' : ''}`];
-  if (added.movedTo) parts.push(`${copied.length === 1 ? 'It starts' : 'They start'} from ${formatDate(added.movedTo)}, after the status date`);
+  if (added.movedTo) {
+    const { date, time } = added.movedTo;
+    parts.push(`${copied.length === 1 ? 'It starts' : 'They start'} from ${withClock(formatDate(date), time)}, after the status ${time === undefined ? 'date' : 'time'}`);
+  }
   if (added.linksLeftOut > 0) parts.push(`${plural(added.linksLeftOut, 'link')} to other tasks left out`);
   add(added, sentences(parts));
 }

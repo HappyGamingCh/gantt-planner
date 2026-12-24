@@ -12,7 +12,7 @@ const HOLD_MS = 400;
 const SLOP_PX = 6;
 /** The edge band of the grid pane that scrolls while dragging, and the most it scrolls per frame. */
 const EDGE_PX = 32;
-const EDGE_STEP = 14;
+const EDGE_STEP = 7;
 
 export interface RowDrag {
   id: number;
@@ -20,6 +20,8 @@ export interface RowDrag {
   block: number[];
   /** Where it would go: before `beforeId` (null: the end), its first row at `level`; null when nowhere fits. */
   target: { beforeId: number | null; level: number; top: number } | null;
+  /** How far the grid is scrolled sideways: the Task column stays in view, and the line with it. */
+  left: number;
 }
 
 /** The place under `y` (grid coordinates) among the rows shown, the block left out, and the Level `dx` picks there. */
@@ -29,7 +31,7 @@ export function dropTarget(rows: readonly Row[], block: readonly number[], tops:
   if (g < 0) g = rest.length;
   const above = rest[g - 1];
   const below = rest[g];
-  const range = dropLevels(above && { level: above.row.r.level, collapsed: above.row.r.summary !== undefined && collapsed.includes(above.row.task.id) }, below && { level: below.row.r.level }, depth);
+  const range = dropLevels(above && { level: above.row.r.level, summary: above.row.r.summary !== undefined, collapsed: collapsed.includes(above.row.task.id) }, below && { level: below.row.r.level }, depth);
   if (!range) return null;
   const level = Math.min(range.max, Math.max(range.min, rootLevel + Math.round(dx / LEVEL_INDENT)));
   return { beforeId: below?.row.task.id ?? null, level, top: below ? below.top : above ? above.top + rowHeight : 0 };
@@ -43,7 +45,7 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
     setDrag(d);
   };
   const press = useRef<{ id: number; x: number; y: number; timer: number; pointer: number } | null>(null);
-  const live = useRef<{ startX: number; rootLevel: number; depth: number; x: number; y: number } | null>(null);
+  const live = useRef<{ startX: number; startY: number; rootLevel: number; depth: number; x: number; y: number } | null>(null);
 
   const cancelPress = () => {
     if (press.current) window.clearTimeout(press.current.timer);
@@ -60,8 +62,8 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
     while (end < rows.length && rows[end]!.r.level > level) end++;
     const block = rows.slice(i, end).map((row) => row.task.id);
     const depth = Math.max(...rows.slice(i, end).map((row) => row.r.level)) - level;
-    live.current = { startX: x, rootLevel: level, depth, x, y };
-    put({ id, block, target: null });
+    live.current = { startX: x, startY: y, rootLevel: level, depth, x, y };
+    put({ id, block, target: null, left: 0 });
   };
 
   /** pointerdown on a row: the grip starts at once, elsewhere a hold does; editors and buttons keep their own. */
@@ -107,9 +109,10 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
       const tops = rows.map((row) => el.querySelector<HTMLElement>(`[data-row="${row.task.id}"]`)?.offsetTop ?? 0);
       const y = l.y - el.getBoundingClientRect().top;
       const d = current.current;
-      if (d) put({ ...d, target: dropTarget(rows, d.block, tops, rowHeight, y, l.rootLevel, l.depth, l.x - l.startX, useStore.getState().collapsed) });
+      if (d) put({ ...d, left: pane?.scrollLeft ?? 0, target: dropTarget(rows, d.block, tops, rowHeight, y, l.rootLevel, l.depth, l.x - l.startX, useStore.getState().collapsed) });
     };
     const move = (e: PointerEvent) => {
+      if (e.buttons === 0) return stop(); // released where the page couldn't see it, over another window
       if (live.current) [live.current.x, live.current.y] = [e.clientX, e.clientY];
       update();
     };
@@ -118,9 +121,12 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
       const l = live.current;
       const box = pane?.getBoundingClientRect();
       if (l && pane && box) {
-        const step = l.y < box.top + EDGE_PX ? -EDGE_STEP : l.y > box.bottom - EDGE_PX ? EDGE_STEP : 0;
+        // Only towards the side the pointer has moved to, as in the Gantt: a press near an edge isn't a drag there yet.
+        const moved = l.y - l.startY;
+        const step = moved < -SLOP_PX && l.y < box.top + EDGE_PX ? -EDGE_STEP : moved > SLOP_PX && l.y > box.bottom - EDGE_PX ? EDGE_STEP : 0;
         if (step !== 0) {
-          pane.scrollTop += step;
+          // The Gantt in the same frame: it would hear of the scroll a frame later.
+          for (const p of [pane, pane.parentElement?.querySelector('.pane-gantt')]) if (p) p.scrollTop += step;
           update();
         }
       }
@@ -147,12 +153,16 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
     update();
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', stop); // the browser took the finger for a scroll: nothing moves
+    pane?.addEventListener('scroll', update); // the wheel moves other rows under the pointer
     window.addEventListener('keydown', key, true);
     return () => {
       cancelAnimationFrame(frame);
       document.body.classList.remove('row-dragging-on');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', stop);
+      pane?.removeEventListener('scroll', update);
       window.removeEventListener('keydown', key, true);
     };
   }, [dragging]);
@@ -163,5 +173,5 @@ export function useRowDrag(rows: readonly Row[], root: RefObject<HTMLDivElement 
 /** The line where the row will go, indented to the Level it will get. */
 export function DropLine({ drag, taskLeft }: { drag: RowDrag; taskLeft: number }) {
   if (!drag.target) return null;
-  return <div className="row-drop-line" aria-hidden="true" style={{ top: drag.target.top - 1, left: taskLeft + (drag.target.level - 1) * LEVEL_INDENT }} />;
+  return <div className="row-drop-line" aria-hidden="true" style={{ top: drag.target.top - 1, left: drag.left + taskLeft + (drag.target.level - 1) * LEVEL_INDENT }} />;
 }

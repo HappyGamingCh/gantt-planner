@@ -5,9 +5,12 @@ import { loadWorkbook } from '../../src/excel/exceljs';
 import { readPlan } from '../../src/excel/read';
 import { editTask, setMode, setStatusDate } from '../../src/store/edit';
 import { build } from '../../src/store/files';
+import { problems } from '../../src/store/selectors';
+import { applySettings, resourceDrafts } from '../../src/store/settings';
 import { useStore } from '../../src/store/store';
+import { undo } from '../../src/store/undo';
 import { reload, taskCell, templateWith } from '../excel/helpers';
-import { load, task } from './editHelpers';
+import { load, result, state, task } from './editHelpers';
 
 const TODAY = '2026-10-30';
 
@@ -22,7 +25,7 @@ beforeEach(async () => {
   );
   const read = readPlan(wb, TODAY);
   load(read.plan);
-  useStore.setState({ file: { name: 'plan.xlsx', workbook: wb, layout: read.layout, unsupported: [] } });
+  useStore.setState({ file: { name: 'plan.xlsx', workbook: wb, layout: read.layout, splits: false } });
 });
 
 /** Save, reopen: what the cells hold. */
@@ -48,5 +51,26 @@ describe('unparsed planned text', () => {
     const cells = await saved();
     expect(typeof cells.duration).toBe('number');
     expect(cells.start).toEqual(new Date(Date.UTC(2026, 10, 5)));
+  });
+
+  it('a duration in hours is read once Settings counts in hours: screen, Problems and file agree (§4.7)', async () => {
+    const wb = await reload(templateWith([{ ID: 1, Task: 'Isolate', 'Planned Duration': '4h' }, { ID: 2, Task: 'Leak test', Predecessors: '1', 'Planned Duration': '6h' }, { ID: 3, Task: 'Box up', 'Planned Duration': '1 wk' }]));
+    const read = readPlan(wb, TODAY);
+    load(read.plan);
+    useStore.setState({ file: { name: 'plan.xlsx', workbook: wb, layout: read.layout, splits: false }, readIssues: read.issues.map((i) => ({ ...i, at: { row: read.plan.tasks.find((t) => t.id === i.taskId)?.source, id: i.taskId!, predecessors: '' } })) });
+    const unread = () => problems(state()).list.filter((i) => i.code === 'W_BAD_NUMBER').map((i) => i.taskId);
+    expect(unread()).toEqual([1, 2, 3]);
+    const { project } = state().plan!;
+    const drafts = resourceDrafts(state().plan!);
+    applySettings({ ...project, moveRoots: false, workingDays: [0, 1, 2, 3, 4, 5, 6], holidays: [], initialResources: drafts, resources: drafts, time: { unit: 'Hours', hoursPerDay: 8, workStart: 480 } });
+    expect([1, 2, 3].map((id) => [result(id).plannedDuration, result(id).plannedFinish, result(id).plannedFinishTime])).toEqual([[4, '2026-10-30', 720], [6, '2026-10-31', 600], [8, '2026-10-30', 960]]);
+    expect(unread()).toEqual([3]);
+    expect(problems(state()).list.filter((i) => i.code === 'W_NO_DURATION').map((i) => i.taskId)).toEqual([3]);
+    expect(state().changes.filter((c) => c.reason === 'Read as hours').map((c) => [c.taskId, c.from, c.to])).toEqual([[1, '4h', 4], [2, '6h', 6]]);
+    const again = await loadWorkbook(toArrayBuffer(await build()));
+    expect([2, 3, 4].map((row) => taskCell(again, row, 'plannedDuration').value)).toEqual([4, 6, '1 wk']);
+    expect(readPlan(again, TODAY).plan.tasks.map((t) => t.plannedDuration)).toEqual([4, 6, undefined]);
+    undo();
+    expect([unread(), result(1).plannedDuration]).toEqual([[1, 2, 3], 1]);
   });
 });

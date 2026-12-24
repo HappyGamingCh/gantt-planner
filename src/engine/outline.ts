@@ -1,7 +1,8 @@
 // Major tasks (SPEC §5.12): the outline the Levels describe, and each major task rolled up from its leaf tasks.
 import { isAfternoon, type Calendar, type Slot } from './calendar';
-import { slotEndTime, slotStartTime } from './schedule';
-import { mean } from './scurve';
+import { spanStart } from './progress';
+import { outermost } from './schedule';
+import { mean, pctInt } from './scurve';
 import { taskStatus, taskVariance } from './status';
 import type { Change, ISODate, Task, TaskCalc, TaskResult } from './types';
 
@@ -88,9 +89,9 @@ export function rollUp(
   const plannedFinish = last(leaves.map((l) => l.r.plannedFinish))!;
   const forecastFinish = last(leaves.map((l) => l.r.forecastFinish))!;
   // The same in halves (§5.1): a major task starts in the afternoon or finishes at midday when its tasks do.
-  const ps = Math.min(...leaves.map((l) => l.calc.ps));
+  const ps = Math.min(...leaves.map((l) => spanStart(l.calc, cal).ps));
   const pf = Math.max(...leaves.map((l) => l.calc.pf));
-  const fs = Math.min(...leaves.map((l) => l.calc.fs));
+  const fs = Math.min(...leaves.map((l) => spanStart(l.calc, cal).fs));
   const ff = Math.max(...leaves.map((l) => l.calc.ff));
   const milestonesOnly = leaves.every((l) => l.calc.isMilestone);
   const work = leaves.filter((l) => !l.calc.isMilestone);
@@ -101,15 +102,26 @@ export function rollUp(
   if (actualStart !== undefined) {
     if (milestonesOnly) actualDuration = 0;
     else if (cal.time.unit === 'Hours') {
-      // An hours plan (§5.14): working hours from the first actual start to the last finish, or the status time.
+      // An hours plan (§5.14): working hours from the first actual start to the last finish, or the status time (none when
+      // every start is after it, as its tasks have none).
       const as = Math.min(...leaves.flatMap((l) => (l.calc.as === undefined ? [] : [l.calc.as])));
       const af = done ? Math.max(...leaves.map((l) => l.calc.af!)) : undefined;
       if (af !== undefined) actualDuration = Math.max(1, cal.countSlots(as, af));
-      else if (as <= statusSlot) actualDuration = Math.max(1, cal.countSlots(as, statusSlot));
+      else if (leaves.some((l) => l.r.actualDuration !== undefined)) actualDuration = Math.max(1, cal.countSlots(as, statusSlot));
     } else if (actualFinish !== undefined) actualDuration = Math.max(1, cal.countWorkdays(actualStart, actualFinish));
     else if (actualStart <= statusDate) actualDuration = Math.max(1, cal.countWorkdays(actualStart, statusDate));
   }
   const variance = taskVariance(pf, ff, done, cal);
+  // An hours plan's actual dates carry their times (§5.14): those of the first start and the last finish.
+  const actualTimes: Pick<TaskResult, 'actualStartTime' | 'actualFinishTime'> = {};
+  if (cal.time.unit === 'Hours' && actualStart !== undefined) {
+    const time = (l: (typeof leaves)[number]) => l.r.actualStartTime ?? l.r.forecastStartTime!;
+    actualTimes.actualStartTime = time(outermost(leaves.filter((l) => l.calc.calcStart !== undefined), (l) => l.calc.calcStart!, time));
+  }
+  if (cal.time.unit === 'Hours' && actualFinish !== undefined) {
+    const time = (l: (typeof leaves)[number]) => l.r.actualFinishTime ?? l.r.forecastFinishTime!;
+    actualTimes.actualFinishTime = time(outermost(leaves, (l) => l.calc.calcFinish!, time, true));
+  }
   const started = actualStart !== undefined || leaves.some((l) => l.calc.progress > 0);
   const floats = leaves.map((l) => l.r.totalFloat).filter((f): f is number => f !== undefined);
   return {
@@ -120,10 +132,16 @@ export function rollUp(
     plannedDuration: milestonesOnly && plannedStart === plannedFinish ? 0 : cal.amountOf(cal.countSlots(ps, pf)),
     plannedFinish,
     ...(cal.time.unit === 'Hours'
-      ? { plannedStartTime: slotStartTime(cal, ps), plannedFinishTime: slotEndTime(cal, pf), forecastStartTime: slotStartTime(cal, fs), forecastFinishTime: slotEndTime(cal, ff) }
+      ? {
+          plannedStartTime: outermost(leaves, (l) => l.r.plannedStart, (l) => l.r.plannedStartTime).r.plannedStartTime,
+          plannedFinishTime: outermost(leaves, (l) => l.r.plannedFinish, (l) => l.r.plannedFinishTime, true).r.plannedFinishTime,
+          forecastStartTime: outermost(leaves, (l) => l.r.forecastStart, (l) => l.r.forecastStartTime).r.forecastStartTime,
+          forecastFinishTime: outermost(leaves, (l) => l.r.forecastFinish, (l) => l.r.forecastFinishTime, true).r.forecastFinishTime,
+        }
       : halfFlags(ps, pf, fs, ff)),
-    progress: work.length > 0 ? Math.round(mean(work.map((l) => l.calc.progress))) : done ? 100 : 0,
+    progress: work.length > 0 ? pctInt(mean(work.map((l) => l.calc.progress))) : done ? 100 : 0,
     actualStart,
+    ...actualTimes,
     actualDuration,
     forecastStart: first(leaves.map((l) => l.r.forecastStart))!,
     forecastFinish,
@@ -133,7 +151,7 @@ export function rollUp(
     predecessorsText: task.predecessorsText,
     links: [],
     successorsText: '',
-    plannedPctAtSD: work.length > 0 ? mean(work.map((l) => l.r.plannedPctAtSD)) : 0,
+    plannedPctAtSD: work.length > 0 ? mean(work.map((l) => l.r.plannedPctAtSD)) : leaves.every((l) => l.r.plannedPctAtSD === 100) ? 100 : 0,
     totalFloat: floats.length > 0 ? Math.min(...floats) : undefined,
     critical: leaves.some((l) => l.r.critical),
   };

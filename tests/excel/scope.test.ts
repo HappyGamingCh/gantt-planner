@@ -1,11 +1,11 @@
 // The Scope column (SPEC §4.3, §4.7, §4.8, §5.13): read, written, kept, added only when a task has a Scope.
 import { describe, expect, it } from 'vitest';
 import { computePlan } from '../../src/engine/compute';
-import { validationsOf } from '../../src/excel/exceljs';
+import { validationsOf, workbookBytes } from '../../src/excel/exceljs';
 import { readTasksHeader, TASK_COLUMNS } from '../../src/excel/schema';
 import { parseScope } from '../../src/excel/scope';
 import { createTemplate } from '../../src/excel/template';
-import { bareTasks, read, reload, save, taskCell, tasksSheet, templateWith } from './helpers';
+import { bareTasks, raw, read, save, taskCell, tasksSheet, templateWith } from './helpers';
 
 describe('reading Scope — §4.7', () => {
   it('reads Cancelled, Addition and their other words; other text is kept and reported', () => {
@@ -13,6 +13,7 @@ describe('reading Scope — §4.7', () => {
     expect(['Addition', 'added', 'Add-on', 'เพิ่ม', 'งานเพิ่ม'].map(parseScope)).toEqual(['Addition', 'Addition', 'Addition', 'Addition', 'Addition']);
     expect(parseScope('  ')).toBeUndefined();
     expect(parseScope('Mechanical')).toBe('bad');
+    expect(['Constructor', '__proto__'].map(parseScope)).toEqual(['bad', 'bad']); // words every object has
   });
 
   it('a task gets its Scope; another word is rewritten; unreadable text is a warning and stays', async () => {
@@ -54,6 +55,13 @@ describe('writing Scope — §4.8', () => {
     expect(read(saved).plan.tasks.map((t) => t.scope)).toEqual([undefined, 'Addition']);
   });
 
+  it('unreadable text goes once the user has chosen Original', async () => {
+    const wb = templateWith([{ ID: 1, Task: 'A', 'Planned Duration': 1, Scope: 'maybe' }]);
+    const r = read(wb);
+    r.plan.tasks[0] = { ...r.plan.tasks[0]!, unparsed: undefined }; // as setScope leaves it
+    expect(taskCell(await save(wb, r), 2, 'scope').value).toBeNull();
+  });
+
   it('a cancelled task: Status Cancelled (grey), no forecast, variance or critical flag', async () => {
     const wb = templateWith([
       { ID: 1, Task: 'A', 'Planned Start': new Date(Date.UTC(2026, 10, 2)), 'Planned Duration': 2 },
@@ -79,7 +87,7 @@ describe('writing Scope — §4.8', () => {
   });
 
   it('the template has the column after Remarks, with a drop-down', async () => {
-    const ws = tasksSheet(await reload(createTemplate()));
+    const ws = tasksSheet(await raw(await workbookBytes(createTemplate())));
     const { known } = readTasksHeader(ws);
     expect(known.get('scope')).toBe(known.get('remarks')! + 1);
     expect(validationsOf(ws).model.T2).toMatchObject({ type: 'list', formulae: ['"Cancelled,Addition"'] });

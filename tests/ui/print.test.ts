@@ -52,7 +52,7 @@ describe('columns — §9.4', () => {
     expect(a4.width).toBeLessThanOrEqual(PAPER.A4.width - 380);
     const a3 = keys(OPTIONAL_COLUMNS, 'Plan', 'A3');
     expect(a3.left).toEqual(['Status', 'Critical', 'Remarks', 'Scope']);
-    expect(a3.width).toBe(1109);
+    expect(a3.width).toBe(1110);
   });
 });
 
@@ -106,5 +106,12 @@ describe('legend — §9.4', () => {
       unassigned: true, // task 3; the milestone (ScaffCo) and the major task keep their own colours
     });
     expect(legendAssignees(rowsOfPlan(p).filter((r) => r.task.id === 5), info)).toEqual({ names: [{ name: 'ThermCo', color: RESOURCE_PALETTE[0] }], unassigned: false });
+  });
+
+  it('the word "Unassigned" typed as a name is nobody: one entry, without a colour of its own (§5.8)', () => {
+    const p: Plan = { ...plan(), resources: [], tasks: [['Unassigned'], [], ['Crew A']].map((assigned, i) => makeTask(i + 1, { plannedDuration: 1, assigned })) };
+    const info = assigneeInfo(p);
+    expect([...info]).toEqual([['crew a', { type: undefined, color: RESOURCE_PALETTE[0] }]]);
+    expect(legendAssignees(rowsOfPlan(p), info)).toEqual({ names: [{ name: 'Crew A', color: RESOURCE_PALETTE[0] }], unassigned: true });
   });
 });

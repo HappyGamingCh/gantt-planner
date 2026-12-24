@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { validationsOf } from '../../src/excel/exceljs';
+import { validationsOf, workbookBytes } from '../../src/excel/exceljs';
 import { HOLIDAYS_NOTE, README_LINES } from '../../src/excel/readme';
 import { CALC_NOTE, PROJECT_FIELDS, TASK_COLUMNS, findSheet } from '../../src/excel/schema';
 import { createTemplate } from '../../src/excel/template';
-import { read, reload } from './helpers';
+import { raw, read, reload } from './helpers';
 
-// Checked after a save and reopen, so these are properties of the file, not of the in-memory workbook.
-const template = await reload(createTemplate([{ date: '2026-12-31', description: 'New Year' }]));
+// Checked in the file as written, so these are properties of the file, not of the in-memory workbook.
+const made = createTemplate([{ date: '2026-12-31', description: 'New Year' }]);
+const template = await raw(await workbookBytes(made));
 const tasks = findSheet(template, 'Tasks')!;
 
 describe('template workbook — SPEC §4', () => {
@@ -52,8 +53,8 @@ describe('template workbook — SPEC §4', () => {
     expect(README_LINES.map((_, i) => readMe.getCell(i + 3, 1).value)).toEqual(README_LINES);
   });
 
-  it('opens as an empty plan with defaults', () => {
-    const r = read(template);
+  it('opens as an empty plan with defaults', async () => {
+    const r = read(await reload(made));
     expect(r.plan.tasks).toEqual([]);
     expect(r.plan.project).toEqual({ name: 'Untitled project', owner: '', projectStart: '2026-10-30', statusDate: '2026-10-30', mode: 'Plan' });
     expect(r.plan.holidays).toEqual([{ date: '2026-12-31', description: 'New Year' }]);

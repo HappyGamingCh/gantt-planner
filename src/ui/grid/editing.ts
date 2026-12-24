@@ -3,6 +3,7 @@
 import { TIMELINE_HEIGHT } from '../../config';
 import { isPlanDate } from '../../engine/dates';
 import { DATE_RANGE_MESSAGE } from '../../store/rules';
+import type { Column } from './columns';
 
 export interface Box {
   top: number;
@@ -21,6 +22,10 @@ export function floatingPosition(cell: Box, width: number, height: number, viewW
   return fitsBelow || !fitsAbove ? { left, top: cell.bottom + 4 } : { left, bottom: viewHeight - cell.top + 4 };
 }
 
+/** Whether a Remarks box `height` px high opens upwards from its cell: `pane` has no room below, but has above, under the header. */
+export const opensUp = (cell: Box, height: number, pane: { top: number; bottom: number }): boolean =>
+  cell.top + height > pane.bottom && cell.bottom - height > pane.top + TIMELINE_HEIGHT;
+
 /**
  * What a box does when it is placed: follow its cell while the cell is in the grid pane (below the timeline header).
  * Once a scroll or resize (`moved`) takes the cell out, a popover ends ('lost') and a hint hides. Opening or growing
@@ -32,6 +37,16 @@ export function floatingState(cell: Box, pane: { top: number; bottom: number } |
   if (!moved) return 'wait';
   return endsWhenLost ? 'lost' : 'hide';
 }
+
+/** A key, or what a cell was opened by, that a date box takes: the browser puts it into the part that has the focus. */
+export const isDigit = (key: string | undefined): boolean => key !== undefined && /^\d$/.test(key);
+
+/** What leaving a cell blank says when it must have a value (the words of the drawer and of the Delete key); it keeps the one it had. */
+export const CANT_BE_BLANK: Partial<Record<Column['key'], string>> = {
+  task: "Task name can't be blank — press Ctrl+Delete to delete the task.",
+  duration: "Duration can't be empty — 0 makes a milestone",
+  finish: "Finish can't be blank — change the duration instead",
+};
 
 /**
  * Why the grid's date editor can't save (§7.7): only 1950–2199, and never a half-typed date (`halfTyped`: some parts

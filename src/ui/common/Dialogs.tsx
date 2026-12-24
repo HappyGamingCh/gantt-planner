@@ -2,12 +2,21 @@
 // confirm, New plan, Settings, Paste tasks, the confirmations of delete and renumber, and help.
 import { confirmPlanMode, deleteTasks, renumber } from '../../store/edit';
 import { discardChanges, downloadMyData, reload, save, saveAnyway, saveAs } from '../../store/files';
-import { closeDialog, useStore } from '../../store/store';
+import { closeDialog, useStore, type Dialog as DialogState } from '../../store/store';
 import { NewPlanDialog } from '../empty/NewPlanDialog';
 import { PasteDialog } from '../paste/PasteDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { Dialog } from './Dialog';
+import { plural } from './format';
 import { AboutDialog, ShortcutsDialog } from './HelpDialogs';
+
+/** The words of the delete confirm (§8): a major task by its name, and the tasks elsewhere that lose their links. */
+export function deleteText({ ids, dependents, group }: Extract<DialogState, { kind: 'delete' }>): { title: string; body: string | null } {
+  const title = group ? `Delete ${group.name} and its ${plural(group.tasks, 'task')}?` : ids.length === 1 ? 'Delete task?' : `Delete ${ids.length} tasks?`;
+  const what = ids.length === 1 ? 'this task' : group ? 'these tasks' : 'the selected tasks';
+  const who = dependents === 1 ? '1 task depends' : `${dependents} tasks depend`;
+  return { title, body: dependents > 0 ? `${who} on ${what}. Their links will be removed.` : null };
+}
 
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog);
@@ -82,16 +91,14 @@ export function Dialogs() {
           <p>Gantt Planner needs your permission to save changes to {name}.</p>
         </Dialog>
       );
-    case 'unsupported':
+    case 'splits':
       return (
         <Dialog
           title="Save over this file?"
           onCancel={closeDialog}
           actions={[{ ...saveCopy, primary: true }, { label: 'Save anyway', onClick: () => void saveAnyway() }, cancel]}
         >
-          <p>
-            Saving will remove {dialog.parts} from {name}. Gantt Planner can't keep them.
-          </p>
+          <p>Saving will split the merged cells in the Tasks sheet of {name}. Each task keeps its own value.</p>
         </Dialog>
       );
     case 'discard':
@@ -117,13 +124,10 @@ export function Dialogs() {
     case 'paste':
       return plan ? <PasteDialog plan={plan} rows={dialog.rows} /> : null;
     case 'delete': {
-      const what = dialog.ids.length === 1 ? 'this task' : 'the selected tasks';
-      const who = dialog.dependents === 1 ? '1 task depends' : `${dialog.dependents} tasks depend`;
+      const { title, body } = deleteText(dialog);
       return (
-        <Dialog title={dialog.ids.length === 1 ? 'Delete task?' : `Delete ${dialog.ids.length} tasks?`} onCancel={closeDialog} actions={[{ label: 'Delete', onClick: () => deleteTasks(dialog.ids, true) }, { ...cancel, primary: true }]}>
-          <p>
-            {who} on {what}. Their links will be removed.
-          </p>
+        <Dialog title={title} onCancel={closeDialog} actions={[{ label: 'Delete', onClick: () => deleteTasks(dialog.ids, true) }, { ...cancel, primary: true }]}>
+          {body && <p>{body}</p>}
         </Dialog>
       );
     }

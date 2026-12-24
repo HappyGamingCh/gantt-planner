@@ -14,7 +14,7 @@ const CATALOG: Record<IssueCode, { severity: Issue['severity']; message: string 
   W_START_DRIVEN: { severity: 'info', message: 'Task {id}: start set by predecessors' },
   W_NONWORKDAY: { severity: 'info', message: 'Task {id}: start moved to next working day' },
   W_FINISH_RECALC: { severity: 'info', message: 'Task {id}: finish recalculated from duration' },
-  W_NO_DURATION: { severity: 'warning', message: 'Task {id}: no duration, set to 1 {unit}' },
+  W_NO_DURATION: { severity: 'warning', message: 'Task {id}: no duration, set to {set}' },
   W_PROGRESS_NO_AS: { severity: 'warning', message: 'Task {id}: has progress but no actual start' },
   W_100_NO_AF: { severity: 'warning', message: 'Task {id}: 100% but no actual finish' },
   W_MS_NO_AF: { severity: 'warning', message: 'Task {id}: milestone has an actual start but no actual finish' },
@@ -24,22 +24,18 @@ const CATALOG: Record<IssueCode, { severity: Issue['severity']; message: string 
   W_BAD_DATE: { severity: 'warning', message: 'Task {id}: "{text}" in {field} is not a date' },
   W_BAD_NUMBER: { severity: 'warning', message: 'Task {id}: "{text}" in {field} is not a valid number' },
   W_BAD_HOLIDAY: { severity: 'warning', message: 'Holidays row {n}: "{text}" is not a date' },
-  W_UNSUPPORTED_CONTENT: {
-    severity: 'warning',
-    message: "This file contains {parts}; Gantt Planner can't keep them, so saving will remove them",
-  },
-  W_EXCEL_TABLES: {
-    severity: 'warning',
-    message: "This file has Excel tables ({names}); Gantt Planner can't keep them, so saving turns them into normal ranges. Formulas that use a table's name will show #REF!",
-  },
-  W_MERGED_CELLS: { severity: 'warning', message: 'Merged cells in Tasks ({ranges}) will be split when you save; each task keeps its own value' },
-  W_EXCEL_FILTER: { severity: 'info', message: "The Tasks sheet is filtered in Excel; Gantt Planner can't keep Excel filters, so saving shows every task row" },
+  W_MERGED_CELLS: { severity: 'warning', message: 'Merged cells in Tasks ({ranges}) will be split when you save; each task keeps its own value{hidden}' },
+  W_EXCEL_FILTER: { severity: 'info', message: 'The Tasks sheet is filtered in Excel; saving clears the filter, so Excel shows every task again' },
   W_PRED_NOT_TEXT: {
     severity: 'warning',
     message: 'Task {id}: Excel changed the Predecessors you typed into {text}. Retype them with a space after each comma (5, 120), or write a lead as 3FS-1',
   },
   W_PROGRESS_CLAMPED: { severity: 'warning', message: 'Task {id}: progress {v} adjusted to {c}' },
   W_FORMULA: { severity: 'info', message: 'Formulas in Tasks will be saved as values: {where}' },
+  W_FORMULA_NO_RESULT: {
+    severity: 'warning',
+    message: "Formulas in {sheet} that Excel hasn't calculated yet count as blank: {where}. Open the file in Excel and save it once, then open it here again",
+  },
   W_UNTITLED: { severity: 'warning', message: 'Row {n} has data but no task name' },
   W_NEW_RESOURCE: { severity: 'info', message: 'Added "{name}" to Resources' },
   W_NO_TASKS_SHEET: {
@@ -51,6 +47,11 @@ const CATALOG: Record<IssueCode, { severity: Issue['severity']; message: string 
     severity: 'warning',
     message:
       'Tasks sheet: columns not found: {missing}. Kept as your own columns: {extras}. If one of them is meant to be a planner column, rename its header in Excel and open the file again',
+  },
+  W_TABLE_PARTED: {
+    severity: 'warning',
+    message:
+      'Tasks sheet: don\'t sort {list} in Excel: progress and dates would go to other tasks. The planner\'s columns can\'t join it while something else stands right of it. Move that to another sheet, then open and save the plan here',
   },
   W_HOLIDAYS_NO_HEADER: {
     severity: 'warning',
@@ -68,11 +69,6 @@ const CATALOG: Record<IssueCode, { severity: Issue['severity']; message: string 
   },
   E_SUMMARY_LINK: { severity: 'error', message: 'Task {id}: {pid} is a major task; link to a task inside it' },
   W_SUMMARY_PREDS: { severity: 'warning', message: 'Major task {id}: its predecessors are not used; link the tasks inside it' },
-  W_DATE_TOO_LARGE: {
-    severity: 'warning',
-    message:
-      "Numbers too large for a date in {cells} (Excel shows #####); Gantt Planner can't keep them, so saving removes them. To keep a number, give its cell a number format in Excel and open the file again",
-  },
 };
 
 /** Builds an issue from the catalog. `params` fill the `{name}` placeholders; `id` also becomes `taskId`. */

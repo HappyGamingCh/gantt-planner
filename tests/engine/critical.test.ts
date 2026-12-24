@@ -71,6 +71,26 @@ describe('critical path', () => {
     expect(floatOf(r, 5)).toEqual({ totalFloat: 4, critical: false });
   });
 
+  it('a start milestone before an end milestone keeps its own half: critical when a day later moves the finish', () => {
+    // The bundle takes 2.5 days, to Wed midday; the area is handed over then and a day after the crane.
+    const job = (crane: string) =>
+      run(
+        [
+          makeTask(1, { plannedStart: crane, plannedDuration: 0 }), // "Crane on site"
+          makeTask(2, { plannedStart: '2026-11-02', plannedDuration: 2.5 }),
+          makeTask(3, { predecessorsText: '2, 1FS+1', plannedDuration: 0 }),
+        ],
+        { statusDate: '2026-10-30' },
+      );
+    const monday = job('2026-11-02');
+    expect(floatOf(monday, 1)).toEqual({ totalFloat: 0, critical: true });
+    expect(monday.summary.plannedFinish).toBe('2026-11-04');
+    expect(taskOf(monday, 3).plannedFinishMidday).toBe(true);
+    const tuesday = job('2026-11-03');
+    expect(taskOf(tuesday, 3).plannedFinishMidday).toBeUndefined(); // to the end of Wednesday: half a day later
+    expect([1, 2].map((id) => floatOf(tuesday, id))).toEqual([{ totalFloat: 0, critical: true }, { totalFloat: 0.5, critical: false }]);
+  });
+
   it('holidays are not counted in float', () => {
     const r = run(
       [

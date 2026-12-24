@@ -6,7 +6,7 @@ import { newWorkbook } from '../../src/excel/exceljs';
 import { findSheet } from '../../src/excel/schema';
 import { createTemplate } from '../../src/excel/template';
 import { sampleData } from '../../src/sample/sampleData';
-import { bareTasks, read, sampleWorkbook, templateWith } from './helpers';
+import { bareTasks, read, reload, sampleWorkbook, save, taskCell, templateWith } from './helpers';
 
 const codes = (r: ReturnType<typeof read>) => r.issues.map((i) => i.code);
 const task = (r: ReturnType<typeof read>, id: number) => r.plan.tasks.find((t) => t.id === id)!;
@@ -128,6 +128,17 @@ describe('values — SPEC §4.7', () => {
     expect(read(wb).plan.tasks.map((t) => t.progress)).toEqual([55, 50, 100, 150]);
   });
 
+  it('Progress over 100% in a % cell: 1.05 is 105%, kept within 0–100 with a warning; a whole number is a percentage as typed', async () => {
+    const values = [1.05, 1.2, 2, 50, 0.004];
+    const wb = templateWith(values.map((v, i) => ({ ID: i + 1, Task: `Leak test ${i + 1}`, 'Planned Duration': 1, 'Progress (%)': i === 1 ? { formula: 'X3/Y3', result: v } : v })));
+    values.forEach((_, i) => (findSheet(wb, 'Tasks')!.getCell(i + 2, 9).style = { numFmt: '0%' }));
+    const r = read(await reload(wb));
+    expect(r.plan.tasks.map((t) => t.progress)).toEqual([105, 120, 2, 50, 0.4]);
+    const result = computePlan(r.plan);
+    expect(result.tasks.map((t) => t.progress)).toEqual([100, 100, 2, 50, 0]);
+    expect(result.issues.filter((i) => i.code === 'W_PROGRESS_CLAMPED').map((i) => i.message)).toEqual(['Task 1: progress 105 adjusted to 100', 'Task 2: progress 120 adjusted to 100']);
+  });
+
   it('formulas: the cached result is used, with one warning', () => {
     const wb = templateWith([
       { ID: 1, Task: { formula: '"Pump"&" A"', result: 'Pump A' }, 'Planned Duration': { formula: '1+1', result: 2 } },
@@ -138,10 +149,15 @@ describe('values — SPEC §4.7', () => {
     expect(codes(r)).toEqual(['W_FORMULA']);
   });
 
-  it('counts a formula in a skipped row too', () => {
-    const r = read(templateWith([{ ID: 1, Task: 'A' }, { Task: { formula: 'IF(1,"","")', result: '' } }]));
-    expect(r.plan.tasks).toHaveLength(1);
-    expect(codes(r)).toEqual(['W_FORMULA']);
+  it('counts a formula in a skipped row between tasks too, but none below the last task, which stay formulas', async () => {
+    const empty = { formula: 'IF(1=2,1,"")', result: '' };
+    const wb = await reload(templateWith([{ ID: 1, Task: 'Isolate', 'Planned Duration': 1 }, { 'Actual Duration': empty }, { ID: 2, Task: 'Leak test', 'Planned Duration': 1 }, { 'Actual Duration': empty }, { 'Actual Duration': empty }]));
+    const r = read(wb);
+    expect(r.plan.tasks).toHaveLength(2);
+    expect(r.issues.map((i) => i.message)).toEqual(['Formulas in Tasks will be saved as values: Actual Duration L3']);
+    const saved = await save(wb, r);
+    expect(read(saved).issues).toEqual([]);
+    expect(taskCell(saved, 5, 'actualDuration').value).toEqual({ formula: 'IF(1=2,1,"")' });
   });
 
   it('user columns keep rich values; formulas become their result', () => {

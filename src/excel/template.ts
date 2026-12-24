@@ -10,6 +10,7 @@ import {
   CALC_NOTE,
   DATE_FORMAT,
   DATE_TIME_FORMAT,
+  DURATION_ERRORS,
   HOLIDAY_HEADERS,
   PROJECT_FIELDS,
   RESOURCE_HEADERS,
@@ -32,36 +33,24 @@ const dateRule: DataValidation = {
   formulae: [excelDate('1950-01-01'), excelDate('2199-12-31')],
   ...error('Date', 'Enter a date, for example 1-Oct-26.'),
 };
-/** Planned Duration: working days in steps of half a day (§4.3); decimal, so Excel accepts 0.5. */
-export const DURATION_RULE: DataValidation = {
+/** Planned Duration: working days in steps of half a day, or whole hours (§4.3); decimal, so Excel accepts 0.5. */
+export const durationRule = (hours: boolean): DataValidation => ({
   type: 'decimal',
   operator: 'greaterThanOrEqual',
   allowBlank: true,
   formulae: [0],
-  ...error('Planned Duration', 'Enter working days, in steps of 0.5 (0 = milestone).'),
-};
+  ...error('Planned Duration', hours ? DURATION_ERRORS.hours : DURATION_ERRORS.days),
+});
 
-/**
- * The whole-number rule templates put on Planned Duration before half days (§4.8), as ExcelJS reads it back: Save
- * replaces exactly this rule, never one the user made.
- */
-export function isOldDurationRule(rule: DataValidation | undefined): boolean {
-  return (
-    rule?.type === 'whole' &&
-    rule.operator === 'greaterThanOrEqual' &&
-    rule.formulae?.length === 1 &&
-    Number(rule.formulae[0]) === 0 &&
-    rule.errorTitle === 'Planned Duration' &&
-    rule.error === 'Enter a whole number of working days (0 = milestone).'
-  );
-}
+/** The app's own rule, known by its message. */
+export const isDurationRule = (rule: DataValidation | undefined): boolean => (Object.values(DURATION_ERRORS) as (string | undefined)[]).includes(rule?.error);
 
 const VALIDATION: Partial<Record<TaskField, DataValidation>> = {
   plannedStart: dateRule,
   plannedFinish: dateRule,
   actualStart: dateRule,
   actualFinish: dateRule,
-  plannedDuration: DURATION_RULE,
+  plannedDuration: durationRule(false),
   level: {
     type: 'whole',
     operator: 'between',

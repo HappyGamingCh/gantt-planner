@@ -1,13 +1,15 @@
 // Toolbar (SPEC §7.6): undo, redo; add, link, unlink, delete; outdent, indent, outline menu; zoom; search, filter,
 // columns, density. Active filters show as chips below it.
 import { ChevronsDownUp, ChevronsUpDown, Columns3, Funnel, Group, IndentDecrease, IndentIncrease, Link2, ListTree, Plus, Redo2, Rows3, Search, Trash2, Undo2, Ungroup, Unlink, X } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import type { ColumnKey, Density, Zoom } from '../../config';
 import type { ComputeResult, Plan, Status } from '../../engine/types';
 import { addTask, deleteSelected, linkSelected, unlinkSelected } from '../../store/edit';
 import { collapseAll, expandAll, groupSelected, indentSelected, outdentSelected, ungroupSelected } from '../../store/outline';
-import { assigneeKey, assigneeNames, isFiltering, matches, rowsOf, shownSelection, type Row } from '../../store/selectors';
+import { assigneeKey, assigneeNames, filterNames, isFiltering, rowsOf, shownRows, shownSelection, type Row } from '../../store/selectors';
 import { NO_FILTERS, setDensity, setFilters, setZoom, toggleColumn, useStore, type Filters, type ScopeChoice } from '../../store/store';
 import { redo, undo } from '../../store/undo';
+import { focusGrid, restoreFocus } from '../common/focus';
 import { plural } from '../common/format';
 import { Menu } from '../common/Menu';
 import { Popover } from '../common/Popover';
@@ -39,6 +41,24 @@ const DENSITIES: readonly { value: Density; label: string }[] = [
   { value: 'comfortable', label: 'Comfortable rows' },
 ];
 
+/**
+ * With its tasks gone the Delete button is disabled and would drop the focus to the page, so the grid takes it first.
+ * The second click of a double-click deletes nothing more.
+ */
+function onDelete(e: MouseEvent): void {
+  focusGrid();
+  if (e.detail <= 1) deleteSelected();
+}
+
+/**
+ * The click of a button that needs `rows` selected rows. Its action may take one out of the search or the filter (a task
+ * outdented from the major task whose name matches), which switches the button off: the grid takes the focus then too.
+ */
+const onSelected = (action: () => void, rows: number) => () => {
+  action();
+  if (shownSelection(useStore.getState()).length < rows) focusGrid();
+};
+
 const toggled = <T,>(list: readonly T[], item: T) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 
 export function Toolbar({ plan }: { plan: Plan }) {
@@ -48,9 +68,10 @@ export function Toolbar({ plan }: { plan: Plan }) {
   const canUndo = useStore((s) => s.undo.length > 0);
   const canRedo = useStore((s) => s.redo.length > 0);
   const mode = plan.project.mode;
+  const hours = hoursOf(plan.project.time) !== undefined;
   return (
     <>
-      <div className={`toolbar toolbar-${mode.toLowerCase()}`} role="group" aria-label="Tasks and view">
+      <div className={`toolbar toolbar-${mode.toLowerCase()}${hours ? ' toolbar-hours' : ''}`} role="group" aria-label="Tasks and view">
         {/* aria-disabled, not disabled: the last undo must not drop the keyboard focus to the page. undo() and redo()
             do nothing on an empty stack. */}
         <button type="button" className="btn btn-icon btn-quiet" onClick={undo} aria-disabled={!canUndo} aria-label="Undo" title="Undo (Ctrl+Z)">
@@ -65,22 +86,22 @@ export function Toolbar({ plan }: { plan: Plan }) {
         </button>
         {mode === 'Plan' && (
           <>
-            <button type="button" className="btn btn-quiet" onClick={linkSelected} disabled={selected < 2} aria-label="Link" title="Link the selected tasks in row order (Ctrl+L)">
+            <button type="button" className="btn btn-quiet" onClick={onSelected(linkSelected, 2)} disabled={selected < 2} aria-label="Link" title="Link the selected tasks in row order (Ctrl+L)">
               <Link2 size={16} aria-hidden="true" /> <span className="toolbar-label">Link</span>
             </button>
-            <button type="button" className="btn btn-quiet" onClick={unlinkSelected} disabled={selected < 2} aria-label="Unlink" title="Remove the links among the selected tasks">
+            <button type="button" className="btn btn-quiet" onClick={onSelected(unlinkSelected, 2)} disabled={selected < 2} aria-label="Unlink" title="Remove the links among the selected tasks">
               <Unlink size={16} aria-hidden="true" /> <span className="toolbar-label">Unlink</span>
             </button>
           </>
         )}
         {/* The labels give way to the icons in a narrow window (Toolbar.css); aria-label keeps the name. */}
-        <button type="button" className="btn btn-quiet" onClick={deleteSelected} disabled={selected === 0} aria-label="Delete" title="Delete the selected tasks (Ctrl+Delete)">
+        <button type="button" className="btn btn-quiet" onClick={onDelete} disabled={selected === 0} aria-label="Delete" title="Delete the selected tasks (Ctrl+Delete)">
           <Trash2 size={16} aria-hidden="true" /> <span className="toolbar-label">Delete</span>
         </button>
         <span className="toolbar-divider" aria-hidden="true" />
         <OutlineTools selected={selected} />
         <span className="toolbar-divider" aria-hidden="true" />
-        <Segmented label="Zoom" options={hoursOf(plan.project.time) ? [HOUR_ZOOM, ...ZOOMS] : ZOOMS} value={zoomFor(zoom, plan.project.time)} onChange={setZoom} />
+        <Segmented label="Zoom" options={hours ? [HOUR_ZOOM, ...ZOOMS] : ZOOMS} value={zoomFor(zoom, plan.project.time)} onChange={setZoom} />
         <span className="toolbar-spacer" />
         <SearchBox />
         <FilterButton plan={plan} />
@@ -113,10 +134,10 @@ function OutlineTools({ selected }: { selected: number }) {
   const outlined = useStore((s) => s.result?.tasks.some((r) => r.level > 1) ?? false);
   return (
     <>
-      <button type="button" className="btn btn-icon btn-quiet" onClick={outdentSelected} disabled={selected === 0} aria-label="Outdent" title="Outdent: one level up (Alt+Shift+←)">
+      <button type="button" className="btn btn-icon btn-quiet" onClick={onSelected(outdentSelected, 1)} disabled={selected === 0} aria-label="Outdent" title="Outdent: one level up (Alt+Shift+←)">
         <IndentDecrease size={16} aria-hidden="true" />
       </button>
-      <button type="button" className="btn btn-icon btn-quiet" onClick={indentSelected} disabled={selected === 0} aria-label="Indent" title="Indent: under the row above (Alt+Shift+→)">
+      <button type="button" className="btn btn-icon btn-quiet" onClick={onSelected(indentSelected, 1)} disabled={selected === 0} aria-label="Indent" title="Indent: under the row above (Alt+Shift+→)">
         <IndentIncrease size={16} aria-hidden="true" />
       </button>
       <Menu
@@ -151,6 +172,7 @@ function SearchBox() {
 
 function FilterButton({ plan }: { plan: Plan }) {
   const filters = useStore((s) => s.filters);
+  const result = useStore((s) => s.result);
   const count = filters.assignees.length + filters.statuses.length + filters.scopes.length;
   return (
     <Popover
@@ -179,7 +201,7 @@ function FilterButton({ plan }: { plan: Plan }) {
         ))}
         <h4>Assignee</h4>
         <div className="filter-names">
-          {assigneeNames(plan).map((name) => (
+          {filterNames(plan, result, filters.assignees).map((name) => (
             <label key={name} className="check">
               <input
                 type="checkbox"
@@ -191,7 +213,14 @@ function FilterButton({ plan }: { plan: Plan }) {
           ))}
         </div>
         {count > 0 && (
-          <button type="button" className="btn-link" onClick={() => setFilters({ assignees: [], statuses: [], scopes: [] })}>
+          <button
+            type="button"
+            className="btn-link"
+            onClick={(e) => {
+              setFilters({ assignees: [], statuses: [], scopes: [] });
+              restoreFocus(e.currentTarget.closest('.menu')?.querySelector('button') ?? null); // this button goes; the panel stays open
+            }}
+          >
             Clear filters
           </button>
         )}
@@ -220,10 +249,10 @@ function ColumnsPanel({ mode }: { mode: 'Plan' | 'Track' }) {
 /**
  * What a status chip adds after its name (§7.6): "3 tasks, 1 milestone" when milestones match it too, so the list
  * agrees with the KPI strip, which counts tasks only ("3 late" shows 4 rows). Counted over the rows all the filters
- * match; nothing when no milestone does.
+ * match (a task also by its major task's name, §7.7), collapsed ones too; nothing when no milestone does.
  */
 export function statusChipDetail(status: Status, rows: readonly Row[], filters: Filters): string | undefined {
-  const matched = rows.filter((row) => !row.r.summary && row.r.status === status && matches(row, filters)); // major tasks aren't counted (§5.12)
+  const matched = shownRows(rows, filters, []).filter((row) => !row.r.summary && row.r.status === status); // major tasks aren't counted (§5.12)
   const milestones = matched.filter((row) => row.r.plannedDuration === 0).length;
   if (milestones === 0) return undefined;
   const tasks = matched.length - milestones;
@@ -242,16 +271,21 @@ export function ActiveFilters({ plan, result, filters }: { plan: Plan; result: C
   const text = filters.text.trim();
   const names = new Map(assigneeNames(plan).map((n) => [assigneeKey(n), n]));
   const rows = result ? rowsOf(plan, result) : [];
+  /** The button pressed goes with its filter: back to the grid. */
+  const clear = (what: Partial<Filters>) => {
+    setFilters(what);
+    restoreFocus(null);
+  };
   const chips: { key: string; label: string; detail?: string; clear: () => void }[] = [
-    ...(text ? [{ key: 'text', label: `“${text}”`, clear: () => setFilters({ text: '' }) }] : []),
+    ...(text ? [{ key: 'text', label: `“${text}”`, clear: () => clear({ text: '' }) }] : []),
     ...filters.statuses.map((s) => ({
       key: `s:${s}`,
       label: STATUS_LABEL[s],
       detail: statusChipDetail(s, rows, filters),
-      clear: () => setFilters({ statuses: filters.statuses.filter((x) => x !== s) }),
+      clear: () => clear({ statuses: filters.statuses.filter((x) => x !== s) }),
     })),
-    ...filters.scopes.map((s) => ({ key: `c:${s}`, label: scopeLabel(s), clear: () => setFilters({ scopes: filters.scopes.filter((x) => x !== s) }) })),
-    ...filters.assignees.map((a) => ({ key: `a:${a}`, label: names.get(a) ?? a, clear: () => setFilters({ assignees: filters.assignees.filter((x) => x !== a) }) })),
+    ...filters.scopes.map((s) => ({ key: `c:${s}`, label: scopeLabel(s), clear: () => clear({ scopes: filters.scopes.filter((x) => x !== s) }) })),
+    ...filters.assignees.map((a) => ({ key: `a:${a}`, label: names.get(a) ?? a, clear: () => clear({ assignees: filters.assignees.filter((x) => x !== a) }) })),
   ];
   return (
     <div className="filter-chips" aria-label="Active filters">
@@ -265,7 +299,7 @@ export function ActiveFilters({ plan, result, filters }: { plan: Plan; result: C
           </button>
         </span>
       ))}
-      <button type="button" className="btn-link" onClick={() => setFilters(NO_FILTERS)}>
+      <button type="button" className="btn-link" onClick={() => clear(NO_FILTERS)}>
         Show all tasks
       </button>
     </div>

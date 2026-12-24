@@ -2,14 +2,16 @@
 // cell moved with the arrow keys, and in-cell editing (Enter, F2, double-click or typing). Keys: gridKeys.ts; Ctrl+C and
 // Ctrl+V: useClipboard.ts.
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
-import { ROW_HEIGHTS, type ColumnKey } from '../../config';
+import { ROW_HEIGHTS } from '../../config';
 import type { Project, Task } from '../../engine/types';
 import { editTask, readOnlyReason, type EditValue } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { openDrawer, select, showToast, useStore } from '../../store/store';
 import { GRID_ID } from '../common/focus';
+import { shortcutKey } from '../common/windowEvents';
 import { CellEditor, type Move } from './CellEditor';
-import { gridTemplate, isCalcCell, STICKY_COLUMNS, visibleColumns, type Column } from './columns';
+import { gridTemplate, isCalcCell, STICKY_COLUMNS, type Column } from './columns';
+import { isDigit } from './editing';
 import { clearCell, gridKey, heldWhileEditing, keepActive, type GridCell as Cell, type HiddenCell } from './gridKeys';
 import { DropLine, useRowDrag } from './rowDrag';
 import { TaskResizer, type ResizeTask } from './TaskResizer';
@@ -20,8 +22,9 @@ interface Props {
   rows: Row[];
   tasks: readonly Task[];
   mode: Project['mode'];
-  shown: readonly ColumnKey[];
-  /** The Task column's least width as drawn (§7.7), and what its handle does. */
+  /** The columns shown, with their widths (for Task its least, §7.7). */
+  columns: Column[];
+  /** The Task column's width on screen, the pane's spare width with it, and what its handle does. */
   taskWidth: number;
   onResizeTask: ResizeTask;
   info: Map<string, AssigneeInfo>;
@@ -29,8 +32,7 @@ interface Props {
   selection: number[];
 }
 
-export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, suggestions, selection }: Props) {
-  const columns = visibleColumns(shown, rows[0]?.time !== undefined, taskWidth); // an hours plan's rows carry its hours (§7.7)
+export function Grid({ rows, tasks, mode, columns, taskWidth, onResizeTask, info, suggestions, selection }: Props) {
   const [active, setActive] = useState<Cell | null>(null);
   const [editing, setEditing] = useState<(Cell & { seed?: string; anchor: DOMRect }) | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -50,10 +52,14 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
   const cellId = (id: number, col: Column['key']) => `${uid}-${id}-${col}`;
   const activeDesc = active && !editing && order.includes(active.id) && columns.some((c) => c.key === active.col) ? cellId(active.id, active.col) : undefined;
 
-  // Keep the active cell in view when it moves (clear of the sticky ID and Task columns: Grid.css).
+  // Keep the active cell in view when it moves, or its row does (Alt+↑/↓, a search cleared), clear of the sticky ID and
+  // Task columns (Grid.css). Not when a group is collapsed or expanded, which would take the group clicked on away, nor
+  // when an edit ends: a click on another row ends it, and the row would go from under the pointer.
+  const filters = useStore((s) => s.filters);
+  const place = active ? tasks.findIndex((t) => t.id === active.id) : -1;
   useEffect(() => {
     if (active && !editing) cellEl(active)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, editing]);
+  }, [active, place, filters]);
 
   // When the active row goes (deleted, hidden by the search) the keyboard stays in place: the row now there, same
   // column; a hidden row gets it back when shown again (gridKeys.ts).
@@ -64,11 +70,15 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
     const kept = keepActive(active, hidden.current, lastRow.current, order, cols, (id) => tasks.some((t) => t.id === id));
     hidden.current = kept.hidden;
     lastRow.current = kept.lastRow;
+    // A deleted row hands its selection on as well, so the next key acts on the row that is outlined.
+    if (active && kept.next && selection.length === 0 && !tasks.some((t) => t.id === active.id)) select(kept.next.id);
     if (kept.next !== undefined) setActive(kept.next);
+    if (editing && !order.includes(editing.id)) setEditing(null); // its editor went with its row: it must not come back by itself, nor hold the keys
   });
 
   // The active cell follows a selection made elsewhere (Gantt, Issues panel, drawer), so the keys carry on from there.
   const focusId = selection.at(-1);
+  const shownSelected = selection.filter((id) => order.includes(id)).length; // not the rows inside a collapsed major task (§7.6)
   useEffect(() => {
     if (active && focusId !== undefined && focusId !== active.id && order.includes(focusId)) setActive({ id: focusId, col: active.col });
   }, [focusId]);
@@ -101,7 +111,7 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
     if (id === undefined || !col) return;
     setActive({ id, col: col.key });
     if (extend) select(id, 'range', order);
-    else if (id !== active?.id) select(id);
+    else if (id !== active?.id || shownSelected === 0) select(id); // also a row that only stood in for a hidden one
   };
 
   const commit = (value: EditValue, move?: Move) => {
@@ -126,6 +136,8 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
       if (heldWhileEditing(e)) e.preventDefault(); // the editor didn't get the focus: no shortcut acts on its task
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && shortcutKey(e) === 'a') return e.preventDefault(); // the browser would select the words of the whole page
+    if (e.key === 'Delete' && e.repeat) return; // held down: the first press did its work, and the active cell may be another row's by now
     const { drawerId, panel } = useStore.getState();
     const action = gridKey(e, {
       active: active && { row: order.indexOf(active.id), col: columns.findIndex((col) => col.key === active.col) },
@@ -133,11 +145,13 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
       cols: columns.length,
       focus: order.indexOf(focusId ?? -1),
       selected: !!active && selection.includes(active.id),
-      count: selection.length,
+      count: shownSelected,
       idCell: active?.col === 'id',
       overlay: drawerId !== null || panel !== null,
     });
     if (!action) return;
+    // A digit on a date cell isn't held back: the date box opens with the focus, and the browser types it into its first part.
+    if (action.kind === 'type' && active && isDigit(action.seed) && columns.find((c) => c.key === active.col)?.editor === 'date') return startEdit(active, action.seed);
     e.preventDefault();
     if (action.kind === 'move') moveTo(action.row, action.col, action.extend);
     else if (!active) return;
@@ -177,7 +191,8 @@ export function Grid({ rows, tasks, mode, shown, taskWidth, onResizeTask, info, 
     >
       <div className="grid-head" role="row">
         {columns.map((c, i) => (
-          <div key={c.key} role="columnheader" className={`cell${i < STICKY_COLUMNS ? ' cell-sticky' : ''}${c.align === 'right' ? ' cell-right' : ''}${c.className ? ` ${c.className}` : ''}`} style={cellStyle(i)}>
+          // The Task heading's name, without the width its handle reads out.
+          <div key={c.key} role="columnheader" aria-label={c.key === 'task' ? c.header(mode) : undefined} className={`cell${i < STICKY_COLUMNS ? ' cell-sticky' : ''}${c.align === 'right' ? ' cell-right' : ''}${c.className ? ` ${c.className}` : ''}`} style={cellStyle(i)}>
             {c.header(mode)}
             {c.key === 'task' && <TaskResizer width={taskWidth} resize={onResizeTask} />}
           </div>

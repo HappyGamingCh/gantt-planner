@@ -217,31 +217,40 @@ export type SaveAsOutcome =
   | { kind: 'saved'; handle: FileSystemFileHandle; lastModified: number; same: boolean } // same: it is `current`
   | { kind: 'blocked' } // the browser refused the picker: save by download instead
   | { kind: 'cancelled' }
+  | { kind: 'buildFailed'; error: unknown } // the workbook couldn't be made: no picker was shown
   | { kind: 'failed'; error: unknown };
 
 /**
- * Save as… (§3.5): the picker first (it needs the click's user activation), then build and write. The plan is
- * always written to the picked file: Chromium creates or empties it before the picker returns, so writing nothing
- * would leave it empty. `same` says it is `current` (the open file), for the caller to tell the user.
+ * Save as… (§3.5). Chromium creates or empties the picked file before the picker returns, so the bytes are made first
+ * (a workbook that can't be made must not cost a file; the click's user activation lasts that long), and the plan is always
+ * written to the picked file: writing nothing would leave it empty. `same` says it is `current` (the open file), for the
+ * caller to tell the user. `onPicked` runs once a file is chosen, before it is written.
  */
 export async function saveAs(
   suggestedName: string,
   build: () => Promise<Uint8Array<ArrayBuffer>>,
   current?: FileSystemFileHandle,
+  onPicked?: () => void,
 ): Promise<SaveAsOutcome> {
+  let data: Uint8Array<ArrayBuffer> | undefined;
   let handle: FileSystemFileHandle | null;
   try {
-    handle = await onePicker(() => window.showSaveFilePicker!({ ...PICKER, suggestedName }));
+    handle = await onePicker(async () => {
+      data = await build();
+      return window.showSaveFilePicker!({ ...PICKER, suggestedName });
+    });
   } catch (err) {
+    if (!data) return { kind: 'buildFailed', error: err };
     if (isAbort(err)) return { kind: 'cancelled' };
     if (!isBlocked(err)) return { kind: 'failed', error: err };
     blocked = true;
     return { kind: 'blocked' };
   }
-  if (!handle) return { kind: 'cancelled' }; // another picker is open
+  if (!handle || !data) return { kind: 'cancelled' }; // another picker is open
+  onPicked?.();
   const same = !!current && (await current.isSameEntry(handle).catch(() => false));
   try {
-    await writeBytes(handle, await build());
+    await writeBytes(handle, data);
   } catch (error) {
     return { kind: 'failed', error };
   }

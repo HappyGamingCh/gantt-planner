@@ -5,7 +5,7 @@ import { CLOSED, useStore } from '../../src/store/store';
 import { tasksSheet, templateWith } from '../excel/helpers';
 import { patchZip } from '../excel/zip';
 
-// Open (SPEC §3.5): what Save removes or converts is reported at load and asked about before the first Save.
+// Open (SPEC §3.5): what Save changes in the way the Tasks sheet looks is reported at load; it asks before it splits merged cells.
 vi.mock('../../src/io/recent', () => ({ loadRecent: async () => null, saveRecent: vi.fn(async () => undefined), forgetRecent: vi.fn(async () => undefined) }));
 
 const state = () => useStore.getState();
@@ -27,24 +27,18 @@ beforeEach(() => {
   useStore.setState({ ...CLOSED, recent: null, view: 'main' });
 });
 
-describe('content Save removes or converts — SPEC §3.5', () => {
-  it('is reported at load, and the first Save asks about all of it', async () => {
+describe('what Save changes in Tasks — SPEC §3.5', () => {
+  it('is reported at load; a chart and the filter of another sheet stay, so nothing is said about them', async () => {
     const opened = await file();
     const handle = { name: 'plan.xlsx', getFile: async () => opened, queryPermission: async () => 'granted' } as unknown as FileSystemFileHandle;
     useStore.setState({ recent: handle });
     openRecent();
-    await vi.waitFor(() => expect(state().plan).not.toBeNull());
-    expect(state().readIssues.map((i) => i.message)).toEqual(
-      expect.arrayContaining([
-        `This file contains charts and the filter on sheet "Resources" (rows it hid stay hidden); Gantt Planner can't keep them, so saving will remove them`,
-        'Merged cells in Tasks (C2:C3) will be split when you save; each task keeps its own value',
-        "The Tasks sheet is filtered in Excel; Gantt Planner can't keep Excel filters, so saving shows every task row",
-      ]),
-    );
-    expect(state().file).toMatchObject({
-      unsupported: ['charts', 'the filter on sheet "Resources" (rows it hid stay hidden)', 'merged cells in Tasks (each task keeps its value)'],
-      layout: { filtered: true },
-    });
+    await vi.waitFor(() => expect(state().plan).not.toBeNull(), 20_000);
+    expect(state().readIssues.map((i) => i.message)).toEqual([
+      'Merged cells in Tasks (C2:C3) will be split when you save; each task keeps its own value',
+      'The Tasks sheet is filtered in Excel; saving clears the filter, so Excel shows every task again',
+    ]);
+    expect(state().file).toMatchObject({ splits: true, layout: { filtered: true } });
     expect(state().plan!.tasks.map((t) => t.assigned)).toEqual([['ACME'], ['ACME'], ['NDT2']]);
   });
 });

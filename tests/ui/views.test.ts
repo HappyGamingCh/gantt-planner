@@ -38,7 +38,7 @@ describe('selectors', () => {
   });
 
   it('counts the assignees named on tasks', () => {
-    expect(assigneeCount(sampleData)).toBe(9);
+    expect(assigneeCount(rowsOf(sampleData, computePlan(sampleData)))).toBe(9);
   });
 
   it('problems: errors first, then warnings; information apart as notes', () => {
@@ -48,6 +48,7 @@ describe('selectors', () => {
       result: { ...result, issues: [makeIssue('E_CYCLE', { ids: '1, 2' })] },
       file: null,
       savedAt: null,
+      cleanPlan: null,
     });
     expect(list.map((i) => i.code)).toEqual(['E_CYCLE', 'W_BAD_HOLIDAY']);
     expect(notes.map((i) => i.code)).toEqual(['W_FORMULA']);

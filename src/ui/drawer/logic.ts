@@ -4,13 +4,16 @@ import { isPlanDate } from '../../engine/dates';
 import type { Task, TaskResult } from '../../engine/types';
 import { DATE_RANGE_MESSAGE } from '../../store/rules';
 import { formatVariance, unitOf } from '../common/format';
-import { parseDuration } from '../common/numbers';
+import { parseDuration, withDecimalPoint } from '../common/numbers';
 import { STATUS_LABEL, STATUS_SLUG } from '../common/status';
 
-/** Leaving a field: save the draft, or say why it can't be saved; nothing when it is unchanged. */
-export function leaveField(draft: string, value: string, problem: string | null): { save?: string; message?: string } {
+/**
+ * Leaving a field: save the draft, or say why it can't be saved; nothing when it is unchanged, unless the value shown is
+ * only the app's own (`madeUp`): typed, it is the user's all the same.
+ */
+export function leaveField(draft: string, value: string, problem: string | null, madeUp = false): { save?: string; message?: string } {
   if (problem) return { message: problem };
-  return draft !== value ? { save: draft } : {};
+  return draft !== value || madeUp ? { save: draft } : {};
 }
 
 /**
@@ -34,12 +37,15 @@ export function durationProblem(text: string, hoursPerDay?: number): string | nu
   return parseDuration(text, hoursPerDay).error ?? null; // the grid's Duration editor checks it the same way
 }
 
+/** What the lag box takes: digits, a decimal sign and a minus, also as the app and Word write it (− –). */
+export const lagText = (text: string): string => text.replace(/[−–]/g, '-').replace(/[^\d.,-]/g, '');
+
 /**
  * Lag typed in the drawer: working days in steps of half a day (§5.2) within ±MAX_DAYS; blank = 0. `hoursPerDay`: an
  * hours plan's (§5.14), whose lags are whole hours.
  */
 export function parseLag(text: string, hoursPerDay?: number): { lag: number } | { message: string } {
-  const t = text.trim().replace(',', '.');
+  const t = withDecimalPoint(text);
   if (hoursPerDay !== undefined) {
     if (t !== '' && !/^-?\d+$/.test(t)) return { message: 'Lag must be a whole number of working hours, e.g. 2' };
     const lag = Number(t) || 0;
@@ -51,7 +57,8 @@ export function parseLag(text: string, hoursPerDay?: number): { lag: number } | 
   return Math.abs(lag) > MAX_DAYS ? { message: `Lag must be between −${MAX_DAYS} and ${MAX_DAYS} working days` } : { lag };
 }
 
-const pickerQuery = (query: string) => query.trim().replace(/^#\s*/, '').toLowerCase();
+// Names have single spaces (§4.7), so a query pasted from Excel gets them too.
+const pickerQuery = (query: string) => query.trim().replace(/^#\s*/, '').replace(/\s+/g, ' ').toLowerCase();
 
 /** Picker rows (§7.9): the exact ID first, then IDs starting with the query, then names containing it; "#12" reads as 12. */
 export function pickerMatches(tasks: readonly Task[], selfId: number, query: string): Task[] {

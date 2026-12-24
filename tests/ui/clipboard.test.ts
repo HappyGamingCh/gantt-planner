@@ -1,12 +1,16 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { act, createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { isOneValue } from '../../src/store/paste';
-import type { State } from '../../src/store/store';
+import { useStore, type State } from '../../src/store/store';
 import { dateBoxValue } from '../../src/ui/common/dateBox';
-import { toastMs } from '../../src/ui/common/Toast';
-import { clipboardFree, type KeyboardAt } from '../../src/ui/grid/useClipboard';
-import { load, small, state } from '../store/editHelpers';
+import { Dialog } from '../../src/ui/common/Dialog';
+import { GRID_ID } from '../../src/ui/common/focus';
+import { ToastHost, toastMs } from '../../src/ui/common/Toast';
+import { clipboardFree, useClipboard, type KeyboardAt } from '../../src/ui/grid/useClipboard';
+import { ids, load, small, state } from '../store/editHelpers';
+import { mounted } from './mount';
 
-// When Ctrl+C and Ctrl+V are the grid's, and what they do in a date box (SPEC §7.15). The events themselves need a browser.
+// When Ctrl+C and Ctrl+V are the grid's, and what they do in a date box (SPEC §7.15). The clipboard itself needs a browser.
 
 const NOWHERE: KeyboardAt = { field: false, sheet: false, menu: false, editing: false };
 
@@ -31,6 +35,36 @@ describe('the grid takes the keys', () => {
 it('a task’s name box keeps one value; a list or a table goes into the plan', () => {
   expect(['', 'Leak test', 'Leak test\r\n', '\t\tLeak test\t\r\n', '"two\nlines"'].map(isOneValue)).toEqual([true, true, true, true, true]);
   expect(['Leak test\r\nDry out\r\n', 'Leak test\t2'].map(isOneValue)).toEqual([false, false]);
+});
+
+describe('on the page', () => {
+  const { classed, focused, mount, named, send } = mounted();
+  beforeEach(() => load(small()));
+  afterEach(() => useStore.setState({ dialog: null, toast: null }));
+
+  it('a list pasted in a task’s name box goes below it, and the keyboard back to the grid: the box is gone', async () => {
+    const Grid = () => {
+      useClipboard({ active: null, columns: [], mode: 'Plan', editing: true });
+      return createElement('div', { id: GRID_ID, 'aria-label': 'Tasks' }, createElement('input', { 'aria-label': 'Name of task 2' }));
+    };
+    await mount(createElement(Grid));
+    const box = Object.assign(named('Name of task 2'), { dataset: { taskName: '2' } });
+    Object.defineProperty(document, 'activeElement', { value: box, configurable: true });
+    const event = await send(box, 'paste', { clipboardData: { getData: () => 'Leak test\r\nDry out\r\n' } } as object);
+    expect(event.defaultPrevented).toBe(true);
+    expect(ids()).toEqual([1, 2, 5, 6, 3, 4]);
+    expect(focused).toEqual(['Tasks']);
+  });
+
+  it('what a paste into an open dialog says is over the dialog, not on the page behind it', async () => {
+    useStore.setState({ dialog: { kind: 'about' }, toast: { id: 1, message: '“TBA” is not a date', action: { label: 'Undo', run: () => {} } } });
+    const about = createElement(Dialog, { title: 'About', children: '', actions: [], onCancel: () => {} });
+    await mount(createElement('main', null, createElement(ToastHost), about));
+    const said = () => classed('toast').map((el) => [el.parentNode!.parentNode!.localName, el.textContent]);
+    expect(said()).toEqual([['dialog', '“TBA” is not a date']]); // without Undo, which acts on the page
+    await act(async () => useStore.setState({ dialog: null }));
+    expect(said()).toEqual([['main', '“TBA” is not a dateUndo']]);
+  });
 });
 
 describe('Ctrl+V in a date box', () => {

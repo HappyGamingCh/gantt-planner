@@ -1,22 +1,25 @@
 // Values from the clipboard into the cells of one column (SPEC §7.15): each is accepted or refused as if it were typed
 // (applyEdit), and the whole paste is one undo step.
 import type { ColumnKey } from '../config';
-import { hoursPerDayOf } from '../engine/hours';
+import { dayEnd, hoursPerDayOf } from '../engine/hours';
 import { buildGraph, parsePredecessors } from '../engine/links';
-import type { ComputeResult, Plan, Task } from '../engine/types';
-import { hasValue, isBlankCell } from '../excel/clipboardText';
+import type { ComputeResult, Plan, Task, TaskResult, TimeSettings } from '../engine/types';
+import { hasValue, isBlankCell, isExcelError } from '../excel/clipboardText';
 import { dateOrder, readDate } from '../excel/pastedDates';
-import { namesOf, readDuration, unitOfHeading } from '../excel/pastedTable';
+import { exactDuration, namesOf, readDuration, unitOfHeading } from '../excel/pastedHeadings';
+import { withoutUnits } from '../excel/pastedTable';
 import type { TaskField } from '../excel/schema';
+import { copiedText } from '../excel/writtenValues';
 import { addNames } from '../ui/common/assignees';
 import { formatDate, formatDays, plural, withClock } from '../ui/common/format';
 import { parseProgress } from '../ui/common/numbers';
 import { sentences } from './pasteTasks';
+import { plannedPlaces, type PlannedPlace } from './places';
 import { predecessorProblem } from './predecessors';
-import { applyEdit, readOnlyReason, type EditField, type EditValue } from './rules';
+import { applyEdit, isHalfDay, isMadeUp, readOnlyReason, type EditField, type EditValue, type HalfDay } from './rules';
 import { assigneeKey, assigneeNames } from './selectors';
 import { showToast, useStore } from './store';
-import { commit, settle, undoToast } from './undo';
+import { commit, shownPlan, undoToast } from './undo';
 
 /** A column whose cells take values: the field they go to and the heading that names it. */
 interface CellKind {
@@ -43,8 +46,16 @@ const KINDS: Partial<Record<ColumnKey | 'task', CellKind>> = {
 const NOON = 12 * 60;
 const numberOf = (text: string) => Number(text.trim().replace(',', '.'));
 
-/** The pasted texts without a heading on top, and how each is read; undefined: it can't be. */
-function readValues(kind: CellKind, pasted: readonly string[], plan: Plan): { texts: readonly string[]; read: (text: string) => EditValue } {
+interface Values {
+  texts: readonly string[];
+  /** undefined: it can't be read. */
+  read: (text: string) => EditValue;
+  /** Whether a duration doesn't go in as written: 0.2 of a day. */
+  isRounded?: (text: string) => boolean;
+}
+
+/** The pasted texts without a heading on top, and how each is read. */
+function readValues(kind: CellKind, pasted: readonly string[], plan: Plan): Values {
   const { projectStart, time } = plan.project;
   const hoursPerDay = hoursPerDayOf(time);
   const names = assigneeNames(plan);
@@ -66,22 +77,52 @@ function readValues(kind: CellKind, pasted: readonly string[], plan: Plan): { te
     }
     case 'plannedDuration': {
       const unit = heading ? unitOfHeading(pasted[0]!) : undefined;
-      return { texts, read: (text) => readDuration(text, hoursPerDay, unit) };
+      const read = (text: string) => readDuration(text, hoursPerDay, unit);
+      return { texts, read, isRounded: (text) => Math.abs((exactDuration(text, hoursPerDay, unit) ?? 0) - (read(text) ?? 0)) >= 0.01 };
     }
     case 'progress': {
       // A cell without a percent format gives 25 % as 0.25. No value with a %, none above 1, one between: fractions.
       const plain = texts.filter(hasValue);
       const numbers = plain.map(numberOf);
       const fractions = !plain.some((text) => text.includes('%')) && !numbers.some((n) => n > 1) && numbers.some((n) => n > 0 && n < 1);
-      return { texts, read: (text) => parseProgress(fractions ? String(numberOf(text) * 100) : text.replace(/%\s*$/, '')).value };
+      return { texts, read: (text) => parseProgress(fractions ? String(numberOf(text) * 100) : text).value };
     }
     case 'predecessorsText':
       return { texts, read: (text) => (parsePredecessors(text, hoursPerDay).some((t) => t.link) ? text : undefined) };
     case 'assigned':
-      return { texts, read: (text) => addNames([], text, names) };
+      return {
+        texts,
+        read: (text) => {
+          const added = addNames([], text.split(/[,;]/).map((name) => withoutUnits(name, names)).join(','), names);
+          return added.length > 0 ? added : undefined; // a comma alone
+        },
+      };
     default:
       return { texts, read: (text) => text };
   }
+}
+
+const LAST_MINUTE = 24 * 60 - 1;
+
+/** What a date in a cell comes to: the day, with the half a days plan's planned dates count or an hours plan's time. */
+function moment({ date, afternoon, time }: HalfDay, field: EditField, hours: TimeSettings | undefined): string {
+  if (!hours) return field === 'plannedStart' || field === 'plannedFinish' ? `${date} ${afternoon}` : date;
+  const isStart = field === 'plannedStart' || field === 'actualStart';
+  return `${date} ${Math.min(LAST_MINUTE, time ?? (isStart ? hours.workStart : dayEnd(hours)))}`;
+}
+
+/**
+ * Whether the cell shows this value already: typed, that would be no edit (§7.7), so none of the rules of §8 run. `text`
+ * is compared with what a copy of the cell gives, then `value` with what the cell has.
+ */
+function isShown(text: string, value: EditValue, kind: CellKind, task: Task, r: TaskResult, read: (text: string) => EditValue, hours: TimeSettings | undefined): boolean {
+  if (isMadeUp(task, kind.field)) return false;
+  const shown = copiedText(task, r, kind.heading);
+  if (text === shown) return true;
+  if (kind.field === 'plannedDuration') return value === r.plannedDuration;
+  if (kind.field === 'progress') return value === r.progress;
+  const has = isHalfDay(value) ? read(shown) : undefined;
+  return isHalfDay(value) && isHalfDay(has) && moment(value, kind.field, hours) === moment(has, kind.field, hours);
 }
 
 /** Messages, each with the tasks it is about, in the order they came. */
@@ -89,77 +130,94 @@ type Notes = Map<string, string[]>;
 const note = (notes: Notes, message: string, task: string) => notes.set(message, [...(notes.get(message) ?? []), task]);
 /** Task IDs as a toast lists them: three at most. */
 const idList = (ids: readonly string[]) => (ids.length > 3 ? `${ids.slice(0, 3).join(', ')} and ${ids.length - 3} more` : ids.join(', '));
-const noted = (notes: Notes, line: (message: string, ids: string) => string) => [...notes].map(([message, ids]) => line(message.replace(/\.$/, ''), idList(ids)));
+/** The notes as sentences, three at most: a column of dates gives a different one for each task. `like`: what the others are. */
+function noted(notes: Notes, line: (message: string, ids: string) => string, like: string): string[] {
+  const all = [...notes];
+  const rest = all.slice(3).reduce((n, [, ids]) => n + ids.length, 0);
+  return [...all.slice(0, 3).map(([message, ids]) => line(message.replace(/\.$/, ''), idList(ids))), ...(rest > 0 ? [`${rest} more ${like}`] : [])];
+}
+const changesSaid = (notes: Notes) => noted(notes, (message, ids) => `${message} (${ids})`, 'like these');
+const skippedSaid = (notes: Notes) => noted(notes, (message, ids) => `${ids} skipped: ${message}`, 'skipped');
 
 /**
  * Pastes `values` into the `key` column of the tasks `rows`, top to bottom: the first value into the first row and so
  * on, or one value into every row. `label`: the column's heading. `chosen`: the rows are the ones the user selected.
  */
 export function pasteCells(key: ColumnKey | 'task', label: string, rows: readonly number[], values: readonly string[], chosen: boolean): void {
-  const { plan, result } = useStore.getState();
+  const { result } = useStore.getState();
+  const plan = shownPlan();
   if (!plan || !result || rows.length === 0) return;
   const kind = KINDS[key];
   if (!kind) return showToast(key === 'scope' ? 'Set Scope in the task details' : "Calculated — this cell can't be changed");
+  const { texts, read, isRounded } = readValues(kind, values, plan);
+  // One value goes into one cell, also when a heading stood above it; into every row only where the user selected them.
+  const into = chosen ? rows : rows.slice(0, texts.length);
   const taskOf = (p: Plan, id: number) => p.tasks.find((t) => t.id === id)!;
-  const lock = (id: number) => readOnlyReason(kind.field, taskOf(plan, id), result.tasks.find((r) => r.id === id), plan.project.mode);
-  const locks = rows.slice(0, values.length === 1 ? rows.length : values.length).map(lock);
+  const resultOf = (c: ComputeResult, id: number) => c.tasks.find((r) => r.id === id)!;
+  const lock = (id: number) => readOnlyReason(kind.field, taskOf(plan, id), resultOf(result, id), plan.project.mode);
+  const locks = into.slice(0, texts.length === 1 ? into.length : texts.length).map(lock);
   if (locks.every((reason) => reason !== null)) return showToast(locks[0]!); // the whole column, or every row pasted into
 
-  const { texts, read } = readValues(kind, values, plan);
   const readable = (text: string) => hasValue(text) && read(text) !== undefined;
   const first = texts.find((text) => !isBlankCell(text));
   if (kind.word && first !== undefined && !readable(first)) return showToast(unreadableText(kind.word, first.trim(), texts.length, texts.some(readable)));
 
-  const pairs = rows.flatMap((id, i) => {
+  const pairs = into.flatMap((id, i) => {
     const text = texts[texts.length === 1 ? 0 : i];
     return text === undefined || isBlankCell(text) ? [] : [{ id, text: text.trim() }];
   });
   // A finish counts from the start its links give: predecessors go first, each on the plan as changed so far.
   if (kind.field === 'plannedFinish') pairs.sort(byLinks(plan, result));
 
-  let [changed, now] = [plan, result];
+  let [changed, places, finishMoved] = [plan, new Map<number, PlannedPlace>(), false];
   const done: { id: number; value: EditValue }[] = [];
   const [cleared, besides, skipped]: Notes[] = [new Map(), new Map(), new Map()];
   const summaries = result.tasks.filter((r) => r.summary).map((r) => r.id);
+  const hours = plan.project.time?.unit === 'Hours' ? plan.project.time : undefined;
   for (const { id, text } of pairs) {
     const task = taskOf(changed, id);
+    // The start that links give a task counts the finishes pasted before it.
+    if (finishMoved && resultOf(result, id).links.length > 0) [places, finishMoved] = [plannedPlaces(changed), false];
+    const r = { ...resultOf(result, id), ...places.get(id)?.values };
     const value = readable(text) ? read(text) : undefined;
-    const problem =
-      value === undefined
-        ? `not ${kind.word?.one ?? 'a value: an Excel error'}`
-        : kind.field === 'predecessorsText'
-          ? predecessorProblem(text, task, changed.tasks, summaries, hoursPerDayOf(plan.project.time))
-          : null;
-    const edit = problem === null ? applyEdit(task, now.tasks.find((r) => r.id === id), kind.field, value, changed) : { message: problem };
+    const problem = value === undefined ? unreadable(kind, text) : kind.field === 'predecessorsText' ? predecessorProblem(text, task, changed.tasks, summaries, hours?.hoursPerDay) : null;
+    const same = problem === null && lock(id) === null && isShown(text, value, kind, task, r, read, hours);
+    const edit = problem !== null ? { message: problem } : same ? {} : applyEdit(task, r, kind.field, value, changed);
     if (!edit.task && edit.message) {
       note(skipped!, edit.message, `#${id}`);
       continue;
     }
-    done.push({ id, value });
+    done.push({ id, value: kind.field === 'progress' && edit.task ? edit.task.progress : value }); // a milestone's 40 % is 100
     if (!edit.task) continue; // the value it had
-    const lost = task.actualFinish && !edit.task.actualFinish ? task.actualFinish : undefined;
+    const lost = (['actualFinish', 'actualStart'] as const).flatMap((f) => (task[f] && !edit.task![f] ? [task[f]] : []))[0];
     if (edit.message) note(lost ? cleared! : besides!, edit.message, lost ? `#${id} was ${formatDate(lost)}` : `#${id}`);
+    if (isRounded?.(text)) note(besides!, `Rounded to ${hours ? 'whole hours' : 'half days'}`, `#${id}`);
     const next = edit.task;
     changed = { ...changed, tasks: changed.tasks.map((t) => (t.id === id ? next : t)) };
-    if (kind.field === 'plannedFinish') ({ plan: changed, result: now } = settle(changed));
+    if (kind.field === 'plannedFinish') finishMoved = true;
   }
 
+  const left = texts.slice(texts.length === 1 ? 1 : into.length).filter((text) => !isBlankCell(text)).length;
+  const over = left > 0 ? [`${plural(left, 'value')} left over${chosen ? `: only ${rows.length} rows are selected` : ' below the last row'}`] : [];
   if (done.length === 0) {
-    if (pairs.length === 1) return showToast([...skipped!.keys()][0]!); // as when it is typed
-    return showToast(sentences(['Nothing pasted', ...noted(skipped!, (message, ids) => `${ids} skipped: ${message}`)]));
+    if (pairs.length + left === 0) return showToast('Nothing to paste: copy the cells again'); // a heading over blank cells
+    if (pairs.length === 1 && left === 0) return showToast([...skipped!.keys()][0]!); // as when it is typed
+    return showToast(sentences(['Nothing pasted', ...skippedSaid(skipped!), ...over]));
   }
-  const left = texts.slice(texts.length === 1 ? 1 : rows.length).filter((text) => !isBlankCell(text)).length;
   const isChange = commit(() => changed);
   const message = sentences([
-    isChange ? pastedText(kind, label, done, taskOf(plan, done[0]!.id), hoursPerDayOf(plan.project.time) !== undefined) : `Nothing changed: ${done.length === 1 ? 'the cell already has this value' : 'the cells already have these values'}`,
-    ...noted(cleared!, (text, ids) => `${text} (${ids})`), // what was lost first
-    ...noted(besides!, (text, ids) => `${text} (${ids})`),
-    ...noted(skipped!, (text, ids) => `${ids} skipped: ${text}`),
-    ...(left > 0 ? [`${plural(left, 'value')} left over${chosen ? `: only ${rows.length} rows are selected` : ' below the last row'}`] : []),
+    isChange ? pastedText(kind, label, done, taskOf(plan, done[0]!.id), hours !== undefined) : `Nothing changed: ${done.length === 1 ? 'the cell already has this value' : 'the cells already have these values'}`,
+    ...changesSaid(cleared!), // what was lost first
+    ...changesSaid(besides!),
+    ...skippedSaid(skipped!),
+    ...over,
   ]);
   if (isChange) undoToast(message);
   else showToast(message);
 }
+
+/** Why a value further down can't be read; in Task, Assigned and Remarks any text can but these. */
+const unreadable = ({ word }: CellKind, text: string): string => (word ? `not ${word.one}` : isExcelError(text) ? `“${text}” is an Excel error, not a value` : `“${text}” is not a name`);
 
 /** Why a paste whose first value can't be read changes nothing: every row could be one off (§7.15). */
 function unreadableText(word: NonNullable<CellKind['word']>, first: string, count: number, othersRead: boolean): string {
@@ -181,7 +239,7 @@ function pastedText(kind: CellKind, label: string, done: readonly { id: number; 
   const [{ id, value }] = done as [(typeof done)[number]];
   if (kind.field === 'name') return `“${before.name}” renamed to “${String(value).replace(/\s+/g, ' ')}”`;
   const what = `${label} of ${done.length === 1 ? `#${id}` : `${done.length} tasks`} set`;
-  const dates = done.flatMap((d) => (typeof d.value === 'object' && 'date' in d.value ? [d.value] : [])).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time ?? 0) - (b.time ?? 0)));
+  const dates = done.flatMap((d) => (isHalfDay(d.value) ? [d.value] : [])).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.time ?? 0) - (b.time ?? 0)));
   if (dates.length > 0) {
     const [first, last] = [dates[0]!, dates.at(-1)!].map((d) => withClock(formatDate(d.date), hours ? d.time : undefined));
     return `${what}: ${first}${last !== first ? ` to ${last}` : ''}`;

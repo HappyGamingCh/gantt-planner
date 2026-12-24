@@ -1,5 +1,4 @@
-import type { ColumnUse, PasteField } from '../../excel/pastedTable';
-import { PASTE_FIELDS } from '../../excel/pastedTable';
+import { PASTE_FIELDS, type ColumnUse, type PasteField } from '../../excel/pastedHeadings';
 import type { Preview } from './preview';
 
 const LABEL: Record<PasteField, string> = {

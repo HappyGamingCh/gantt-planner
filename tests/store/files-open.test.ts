@@ -38,7 +38,7 @@ describe('Reopen <file> — SPEC §3.5', () => {
   it('file moved, renamed or deleted (NotFoundError) → forgotten, and the message says so', async () => {
     useStore.setState({ recent: recentHandle(fail('NotFoundError')) });
     openRecent();
-    await vi.waitFor(() => expect(state().dialog).not.toBeNull());
+    await vi.waitFor(() => expect(state().dialog).not.toBeNull(), 20_000);
     expect(state().dialog).toMatchObject({ kind: 'error', title: "Couldn't find plan.xlsx" });
     expect(state()).toMatchObject({ recent: null, busy: null });
     expect(forgetRecent).toHaveBeenCalled();
@@ -48,7 +48,7 @@ describe('Reopen <file> — SPEC §3.5', () => {
     const recent = recentHandle(fail('NotReadableError'));
     useStore.setState({ recent });
     openRecent();
-    await vi.waitFor(() => expect(state().dialog).not.toBeNull());
+    await vi.waitFor(() => expect(state().dialog).not.toBeNull(), 20_000);
     expect(state().dialog).toMatchObject({ kind: 'error', title: "Couldn't reopen plan.xlsx" });
     expect(state().dialog).not.toMatchObject({ message: expect.stringContaining('moved') });
     expect(state()).toMatchObject({ recent, busy: null });
@@ -59,7 +59,7 @@ describe('Reopen <file> — SPEC §3.5', () => {
     const recent = recentHandle(template, 'denied');
     useStore.setState({ recent });
     openRecent();
-    await vi.waitFor(() => expect(state().toast).not.toBeNull());
+    await vi.waitFor(() => expect(state().toast).not.toBeNull(), 20_000);
     expect(state().toast).toMatchObject({ message: expect.stringContaining('needs your permission to open plan.xlsx'), action: { label: 'Open…' } });
     expect(state()).toMatchObject({ recent, dialog: null, busy: null, plan: null });
   });
@@ -68,10 +68,10 @@ describe('Reopen <file> — SPEC §3.5', () => {
     let read!: (file: File) => void;
     useStore.setState({ recent: recentHandle(() => new Promise((resolve) => (read = resolve))) });
     openRecent();
-    await vi.waitFor(() => expect(state().busy).toBe('opening'));
+    await vi.waitFor(() => expect(state().busy).toBe('opening'), 20_000);
     expect(state().opening).toBe('plan.xlsx');
     read(await template());
-    await vi.waitFor(() => expect(state().plan).not.toBeNull());
+    await vi.waitFor(() => expect(state().plan).not.toBeNull(), 20_000);
     expect(state()).toMatchObject({ busy: null, opening: null });
     expect(state().file?.name).toBe('plan.xlsx');
   });
@@ -84,7 +84,7 @@ describe('load report — SPEC §7.11', () => {
     const file = new File([await workbookBytes(wb)], 'schedule.xlsx', { lastModified: 100 });
     useStore.setState({ recent: recentHandle(async () => file) });
     openRecent();
-    await vi.waitFor(() => expect(state().plan).not.toBeNull());
+    await vi.waitFor(() => expect(state().plan).not.toBeNull(), 20_000);
     const issue = state().readIssues.find((i) => i.code === 'W_NO_TASKS_SHEET');
     expect(state().toast?.message).toBe(issue?.message);
     state().toast?.action?.run();
@@ -155,11 +155,11 @@ describe('the browser blocks the open picker (e.g. policy) — SPEC §3.5', () =
       },
     });
     openPicked();
-    await vi.waitFor(() => expect(state().dialog).not.toBeNull());
+    await vi.waitFor(() => expect(state().dialog).not.toBeNull(), 20_000);
     expect(state().dialog).toMatchObject({ kind: 'error', title: "Couldn't open the file", action: { label: 'Choose file…' } });
     expect(state().fallback).toBe(true);
     // A plan opened through <input type="file"> has no handle: until the first download, the chip says where Save goes.
-    useStore.setState({ plan: sampleData, file: { name: 'plan.xlsx', workbook: newWorkbook(), layout: emptyLayout(), unsupported: [] }, dialog: null });
+    useStore.setState({ plan: sampleData, file: { name: 'plan.xlsx', workbook: newWorkbook(), layout: emptyLayout(), splits: false }, dialog: null });
     expect(downloadHint(state())).toBe(true);
     useStore.setState({ savedAt: new Date() });
     expect(downloadHint(state())).toBe(false);

@@ -1,6 +1,7 @@
 /* Design tokens (SPEC §7.2). The only place in src/ui and src/styles with literal colours. Contrast figures are WCAG 2.x
    ratios against white unless stated; scratchpad design/contrast-final.mjs reproduces every one. */
 :root {
+  color-scheme: light; /* no dark mode (§1.2): or a page that scrolls gets black scroll bars from a dark Windows */
   /* surfaces: white work areas on a cool off-white page; -2 = hover, header bands, read-only fills; -3 = tracks, pressed */
   --bg: #F6F7F9;          --surface: #FFFFFF;      --surface-2: #F1F3F6;
   --surface-3: #E8EBF0;   /* new: mini-bar and KPI tracks, segmented track, pressed buttons, count pills */

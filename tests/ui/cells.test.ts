@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -39,6 +40,20 @@ describe('grid cells — SPEC §7.7', () => {
     const html = renderToStaticMarkup(createElement('div', null, OPTIONAL.find((c) => c.key === 'start')!.render(linked, info)));
     expect(html).toContain('class="linked"');
     expect(html).not.toContain('title=');
+  });
+
+  it('Predecessors and Successors: a list longer than its column ends with "…", and the tooltip has all of it', () => {
+    const { task, r } = rows[0]!;
+    const links = (key: 'predecessors' | 'successors', text: string) => {
+      const column = OPTIONAL.find((c) => c.key === key)!;
+      return renderToStaticMarkup(createElement('div', null, column.render({ task, r: { ...r, predecessorsText: text, successorsText: text } }, info)));
+    };
+    for (const key of ['predecessors', 'successors'] as const) {
+      expect(links(key, '10, 11, 12, 13, 14')).toBe('<div><span class="links-text" title="10, 11, 12, 13, 14">10, 11, 12, 13, 14</span></div>');
+      expect(links(key, '')).toBe('<div></div>');
+    }
+    const css = readFileSync(new URL('../../src/ui/grid/Grid.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.links-text \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/); // cut off in the cell, 10, 11, 12, 13, 14 read as four links
   });
 
   it('assignee chips: neutral tags with a colour swatch; only those that fit whole, then +N; every name in the tooltip', () => {

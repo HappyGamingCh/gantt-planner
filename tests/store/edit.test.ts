@@ -102,6 +102,14 @@ describe('delete — SPEC §8', () => {
     expect(task(2).predecessorsText).toBe('');
     expect(task(3).predecessorsText).toBe('2'); // untouched
   });
+
+  it('counts the tasks of the Successors column: none for a link the plan doesn’t use (§5.12)', () => {
+    const top = (id: number, predecessorsText = '') => makeTask(id, { level: 1, predecessorsText });
+    load({ ...small(), tasks: [top(1), top(2, '1'), top(3, '1, 1SS'), top(4, '1'), makeTask(5, { level: 2 })] });
+    expect(result(1).successorsText).toBe('2, 3'); // 4 is a major task
+    deleteTasks([1]);
+    expect(state().dialog).toEqual({ kind: 'delete', ids: [1], dependents: 2 });
+  });
 });
 
 describe('move, link, unlink, renumber — SPEC §7.6, §8', () => {
@@ -128,6 +136,14 @@ describe('move, link, unlink, renumber — SPEC §7.6, §8', () => {
     unlinkSelected();
     expect(task(4).predecessorsText).toBe('');
     expect(task(3).predecessorsText).toBe('2');
+  });
+
+  it('Link on tasks linked already says so, and is no undo step', () => {
+    select(1);
+    select(2, 'toggle');
+    linkSelected();
+    expect(state().toast?.message).toBe('The selected tasks are linked already');
+    expect(state().undo).toEqual([]);
   });
 
   it('Link skips a link that would close a cycle, and says so', () => {
@@ -167,6 +183,19 @@ describe('plan edits — SPEC §8', () => {
     expect(state().undo).toHaveLength(undoSteps);
     editTask(4, 'plannedFinish', '2026-11-02'); // finish = start: one day
     expect(result(4).plannedDuration).toBe(1);
+  });
+
+  it("a linked milestone's finish counts from where its links start it as a task; with an FF link it is refused", () => {
+    editTask(3, 'plannedDuration', 0); // at the end of task 2, Sun 8 Nov
+    editTask(3, 'plannedFinish', '2026-11-10');
+    expect(result(3)).toMatchObject({ plannedStart: '2026-11-09', plannedDuration: 2, plannedFinish: '2026-11-10' });
+    editTask(3, 'plannedDuration', 0);
+    editTask(3, 'plannedFinish', '2026-11-08'); // the day it is on: no task fits before the 9th
+    expect(state().toast?.message).toBe("Finish can't be before the start (9 Nov) — set Duration to 0 for a milestone");
+    editTask(3, 'predecessorsText', '2FF');
+    editTask(3, 'plannedFinish', '2026-11-12');
+    expect(result(3).plannedDuration).toBe(0);
+    expect(state().toast?.message).toBe('Set by predecessors — change Duration, or add lag to delay.');
   });
 
   it("a linked task's start can't be edited; a root task's can", () => {
@@ -247,7 +276,21 @@ describe('Track auto-fills — SPEC §8', () => {
     expect(task(1)).toMatchObject({ progress: 80, actualFinish: undefined });
   });
 
+  it('progress on a task with only an Actual Finish starts it no later than that', () => {
+    const plan = small('Track');
+    const finished = { ...plan, tasks: plan.tasks.map((t) => (t.id === 1 ? { ...t, actualFinish: '2026-11-04' } : t)) }; // as a file can have it
+    load(finished);
+    editTask(1, 'progress', 100);
+    expect(task(1)).toMatchObject({ actualStart: '2026-11-04', actualFinish: '2026-11-04' });
+    expect(state().toast?.message).toBe('Actual start set to 4 Nov — change if needed');
+    load(finished);
+    editTask(1, 'progress', 60);
+    expect(task(1)).toMatchObject({ actualStart: '2026-11-04', actualFinish: undefined });
+    expect(state().toast?.message).toBe('Actual finish cleared — the task is not complete. Actual start set to 4 Nov — change if needed');
+  });
+
   it('the status date recomputes everything and writes nothing to tasks', () => {
+    editTask(1, 'remarks', 'Started'); // the first edit fills the blank planned cells (first-edit.test.ts)
     const tasks = state().plan!.tasks;
     setStatusDate('2026-11-20');
     expect(state().plan!.tasks).toBe(tasks);
@@ -296,7 +339,7 @@ describe('save → reopen — SPEC §14 M3', () => {
     const wb = await sampleWorkbook();
     const read = readPlan(wb, '2026-10-30');
     load(read.plan);
-    useStore.setState({ file: { name: 'sample-project.xlsx', workbook: wb, layout: read.layout, unsupported: [] } });
+    useStore.setState({ file: { name: 'sample-project.xlsx', workbook: wb, layout: read.layout, splits: false } });
     // Track mode edits: progress, actuals, a new task with a link, a rename, a deletion.
     editTask(8, 'progress', 50);
     editTask(11, 'actualFinish', '2026-09-30');

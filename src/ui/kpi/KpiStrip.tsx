@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ComputeResult, Plan, ScheduleState } from '../../engine/types';
-import { assigneeCount } from '../../store/selectors';
+import { assigneeCount, rowsOf } from '../../store/selectors';
 import { setFilters, toggleKpis, useStore, type Filters } from '../../store/store';
 import { formatDate, formatDays, formatPct, formatPts, formatVariance, withClock } from '../common/format';
 import { PLAN_DURATION_HINT, PLAN_HOURS_HINT, trackHints } from './hints';
@@ -53,7 +53,7 @@ function Card({
   return (
     <div className="kpi" title={hint}>
       <div className="kpi-label">{label}</div>
-      <div className="kpi-value">
+      <div className={typeof value === 'string' && value.length > LONG_VALUE ? 'kpi-value kpi-long' : 'kpi-value'}>
         {value}
         {extra}
       </div>
@@ -62,6 +62,9 @@ function Card({
     </div>
   );
 }
+
+/** A longer figure (`17 Oct 26 15:00`, "Hour 454 of 1360") is set smaller where the cards are narrow (KpiStrip.css). */
+const LONG_VALUE = 12;
 
 const STATE_CLASS: Record<ScheduleState, string> = { Ahead: 'good', 'On track': 'good', 'Slightly behind': 'risk', Behind: 'bad' };
 
@@ -199,7 +202,7 @@ function PlanCards({ plan, result }: { plan: Plan; result: ComputeResult }) {
       )}
       <Card label="Tasks" value={String(s.counts.total)} caption={scopeCaption(s).length > 0 ? <CaptionParts parts={scopeCaption(s)} /> : undefined} hint="Tasks with a duration; milestones are counted separately." />
       <Card label="Milestones" value={String(s.milestones.total)} />
-      <Card label="Assignees" value={String(assigneeCount(plan))} />
+      <Card label="Assignees" value={String(assigneeCount(rowsOf(plan, result)))} />
     </>
   );
 }

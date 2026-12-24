@@ -1,4 +1,5 @@
 import { formatTime as clock } from '../../engine/hours';
+import { pctInt } from '../../engine/scurve';
 import type { ISODate, TaskResult } from '../../engine/types';
 
 /** A duration's unit letter: `d`, or `h` in an hours plan (§5.14). */
@@ -78,18 +79,7 @@ export function formatVariance(n: number, unit: UnitLetter = 'd'): string {
   return n === 0 ? '—' : `${formatSigned(n)}${unit}`;
 }
 
-/**
- * Whole percent, rounded half up, but 100 only when complete and 0 only when nothing is reported: 99.7 → 99,
- * 0.3 → 1. A rounded 100% would say "done" while a task is still open.
- */
-export function pctInt(n: number): number {
-  const r = Math.round(n);
-  if (r >= 100 && n < 100) return 99;
-  if (r <= 0 && n > 0) return 1;
-  return r;
-}
-
-/** Whole percent: `42%` (see pctInt). */
+/** Whole percent: `42%`; 100 only when complete, 0 only when nothing is reported (see pctInt). */
 export function formatPct(n: number): string {
   return `${pctInt(n)}%`;
 }

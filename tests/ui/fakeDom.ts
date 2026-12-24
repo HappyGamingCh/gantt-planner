@@ -76,7 +76,7 @@ export class FakeElement extends FakeNode {
   scrollWidth = 0;
   scrollHeight = 0;
   innerHTML = '';
-  value = '';
+  #value = '';
   constructor(
     readonly localName: string,
     doc: FakeDocument,
@@ -101,6 +101,13 @@ export class FakeElement extends FakeNode {
     for (const n of this.childNodes) n.parentNode = null;
     this.childNodes = [];
     if (text && this.ownerDocument) this.appendChild(this.ownerDocument.createTextNode(text));
+  }
+  /** On the prototype, as in a browser: React watches it there, to tell what is typed from what it set itself. */
+  get value(): string {
+    return this.#value;
+  }
+  set value(text: string) {
+    this.#value = text;
   }
   get id(): string {
     return this.getAttribute('id') ?? '';
@@ -240,8 +247,15 @@ export function findAll(root: FakeElement, test: (el: FakeElement) => boolean): 
 
 export const hasClass = (name: string) => (el: FakeElement) => el.classList.contains(name);
 
+/**
+ * Puts `text` into a field as typing does. Not `el.value = text`: React watches that on the element, takes it for a value
+ * of its own and then sees no difference.
+ */
+export const setText = (el: FakeElement, text: string): void => Object.getOwnPropertyDescriptor(FakeElement.prototype, 'value')!.set!.call(el, text);
+
 /** A bubbling event on `target`, as the browser would deliver it: capture listeners top-down, then bubble ones up. */
-export function fire(target: FakeElement, type: string, init: Partial<Pick<FakeEvent, 'shiftKey' | 'ctrlKey' | 'button'>> = {}): FakeEvent {
+export function fire(target: FakeElement, type: string, init: Partial<Pick<FakeEvent, 'shiftKey' | 'ctrlKey' | 'altKey' | 'button'>> & { key?: string; repeat?: boolean; detail?: number; inputType?: string; relatedTarget?: FakeElement } = {}): FakeEvent {
+  let stopped = false;
   const event: FakeEvent = {
     type,
     target,
@@ -253,12 +267,12 @@ export function fire(target: FakeElement, type: string, init: Partial<Pick<FakeE
     altKey: false,
     defaultPrevented: false,
     preventDefault: () => void (event.defaultPrevented = true),
-    stopPropagation: () => {},
+    stopPropagation: () => void (stopped = true),
     ...init,
   };
   const path: FakeElement[] = [];
   for (let n: FakeElement | null = target; n; n = n.parentNode) path.push(n);
-  const run = (el: FakeElement, capture: boolean) => el.listeners.filter((l) => l.type === type && l.capture === capture).forEach((l) => l.fn(event));
+  const run = (el: FakeElement, capture: boolean) => stopped || el.listeners.filter((l) => l.type === type && l.capture === capture).forEach((l) => l.fn(event));
   [...path].reverse().forEach((el) => run(el, true));
   path.forEach((el) => run(el, false));
   return event;

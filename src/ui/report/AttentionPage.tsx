@@ -1,7 +1,7 @@
 // Report page 3 (SPEC §9.3): late tasks (critical ones flagged, milestones marked), milestones, look-ahead, and the
 // scope changes when there are any (§5.13). The open-ended tables come last, so only they run onto another page.
 import { Diamond, Flag } from 'lucide-react';
-import type { ISODate } from '../../engine/types';
+import type { Plan } from '../../engine/types';
 import type { Row } from '../../store/selectors';
 import { dateAt, formatDateLong, formatVariance, plural, unitOf, withClock } from '../common/format';
 import { STATUS_LABEL } from '../common/status';
@@ -16,9 +16,9 @@ const progress = (row: Row) => (isMilestone(row) ? '—' : `${row.r.progress}%`)
 const statusCell = ({ r }: Row) => <td className={r.status === 'Late' ? 'nowrap text-late' : 'nowrap'}>{STATUS_LABEL[r.status]}</td>;
 
 /** `rows`: the tasks that count (cancelled ones left out); `scoped`: the additions and cancelled tasks (§5.13). */
-export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: Row[]; scoped?: Row[]; statusDate: ISODate; days: number }) {
+export function AttentionPage({ plan, rows, scoped = [], days }: { plan: Plan; rows: Row[]; scoped?: Row[]; days: number }) {
   const late = lateTasks(rows);
-  const ahead = lookAhead(rows, statusDate, days);
+  const ahead = lookAhead(rows, plan, days);
   const ms = milestones(rows);
   return (
     <>
@@ -158,8 +158,8 @@ export function AttentionPage({ rows, scoped = [], statusDate, days }: { rows: R
                     {row.task.name}
                   </td>
                   <td className="nowrap">{row.r.scope}</td>
-                  <td className="date">{dateAt(row.r, 'planned', 'start')}</td>
-                  <td className="date">{dateAt(row.r, 'planned', 'finish')}</td>
+                  <td className="date">{dateAt(row.r, 'planned', 'start', formatDateLong)}</td>
+                  <td className="date">{dateAt(row.r, 'planned', 'finish', formatDateLong)}</td>
                   <td className="num">{progress(row)}</td>
                   <td className="remarks">{row.task.remarks}</td>
                 </tr>

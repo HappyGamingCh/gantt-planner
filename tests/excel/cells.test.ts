@@ -81,6 +81,8 @@ describe('Buddhist-era years — SPEC §4.7', () => {
     ['Thai month', '2 พ.ย. 2569', '2026-11-02'],
     ['Thai month, 2-digit year', '2 พ.ย. 69', '2026-11-02'],
     ['Thai month in full', '2 พฤศจิกายน 2569', '2026-11-02'],
+    ['Thai month with hyphens', '2-พ.ย.-2569', '2026-11-02'],
+    ['Thai month with hyphens, 2-digit year', '2-พ.ย.-69', '2026-11-02'],
     ['leap day of the Western year', '29/2/2567', '2024-02-29'],
     ['first year', '1/1/2493', '1950-01-01'],
     ['last year', '31/12/2742', '2199-12-31'],
@@ -160,6 +162,7 @@ describe('cell text', () => {
     expect(cellText({ sharedFormula: 'B2', result: 3 })).toBe('3');
     expect(cellText({ error: '#REF!' })).toBe('#REF!');
     expect(cellText(utc(2026, 10, 1))).toBe('2026-10-01');
+    expect([new Date(Date.UTC(1899, 11, 30, 19, 30)), new Date(Date.UTC(1904, 0, 1, 7)), utc(1899, 12, 30)].map(cellText)).toEqual(['19:30', '07:00', '00:00']); // a time typed alone, in both date systems
     expect(cellText(false)).toBe('FALSE');
     expect(cellText(null)).toBe('');
   });

@@ -69,6 +69,22 @@
   font-size: var(--fs-xl);
 }
 
+/* Figures longer than "120/150 done" (an hours plan's dates have times, "Hour 454 of 1360") are one size smaller where
+   the cards are narrow, on the report and in a window below 1280 px, so they stay inside their card down to 960 px */
+.report-kpis .kpi-long {
+  font-size: var(--fs-xl);
+}
+
+@media screen and (max-width: 1279px) {
+  .kpis-main .kpi-long {
+    font-size: var(--fs-xl);
+  }
+
+  .kpis-plan .kpi-long {
+    font-size: var(--fs-lg);
+  }
+}
+
 .kpi-caption {
   margin-top: 2px;
   overflow: hidden;

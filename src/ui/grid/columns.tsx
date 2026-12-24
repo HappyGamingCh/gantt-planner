@@ -7,7 +7,7 @@ import type { Project } from '../../engine/types';
 import { finishSetByLink, type EditField } from '../../store/edit';
 import type { AssigneeInfo, Row } from '../../store/selectors';
 import { dayEnd, formatTime as clock } from '../../engine/hours';
-import { dateText } from '../common/cellText';
+import { actualFinishOf, dateText } from '../common/cellText';
 import { formatDays, formatVariance, plural, unitOf } from '../common/format';
 import { AssigneeChips, ProgressCell, ScopeChip, StatusChip } from './cells';
 import { OutlineSlot } from './outlineCells';
@@ -44,6 +44,14 @@ const dateValue = (row: Row, d: string | undefined, minutes: number | undefined,
 const ASSIGNED_W = 116;
 /** The Assigned cell's padding, left + right (Grid.css `.cell-chips`: 6 px a side, so two tags such as ACME + NDT fit). */
 const CHIPS_PADDING = 12;
+
+/** A list of links: "…" where it is longer than its column, all of it in the tooltip. */
+const LinksText = ({ text }: { text: string }) =>
+  text === '' ? null : (
+    <span className="links-text" title={text}>
+      {text}
+    </span>
+  );
 
 // Widths fit each column's values; long headers wrap onto two lines (Grid.css), so the default columns of each
 // mode fit a 1280–1440 px window (SPEC §6, §7.3).
@@ -158,9 +166,9 @@ const CATALOG: Column[] = [
     field: 'predecessorsText',
     editor: 'predecessors',
     editValue: ({ r }) => r.predecessorsText,
-    render: ({ r }) => r.predecessorsText,
+    render: ({ r }) => <LinksText text={r.predecessorsText} />,
   },
-  { key: 'successors', header: label('Successors'), width: 96, calc: always, render: ({ r }) => r.successorsText },
+  { key: 'successors', header: label('Successors'), width: 96, calc: always, render: ({ r }) => <LinksText text={r.successorsText} /> },
   { key: 'progress', header: label('Progress'), width: 88, field: 'progress', editor: 'progress', render: ({ r }) => <ProgressCell progress={r.progress} status={r.status} /> },
   {
     key: 'actualStart',
@@ -178,9 +186,9 @@ const CATALOG: Column[] = [
     width: 84,
     field: 'actualFinish',
     editor: 'date',
-    editValue: (row) => dateValue(row, row.task.actualFinish, row.r.actualFinishTime, 'finish'),
+    editValue: (row) => dateValue(row, actualFinishOf(row), row.r.actualFinishTime, 'finish'),
     dateTime: true,
-    render: (row) => dateText(row, row.task.actualFinish, row.r.actualFinishTime, 'finish'),
+    render: (row) => dateText(row, actualFinishOf(row), row.r.actualFinishTime, 'finish'),
   },
   {
     key: 'actualDuration',
@@ -248,12 +256,22 @@ export const OPTIONAL = CATALOG.filter((c) => c.key !== 'id' && c.key !== 'task'
 
 /**
  * ID, Task and the chosen columns, in catalog order. `hours`: an hours plan's date columns are wider, for the time;
- * `taskWidth`: the Task column's least width (§7.7).
+ * `taskWidth`: the Task column's least width (§7.7); `maxId`: the plan's largest ID, which its column shows whole.
  */
-export function visibleColumns(shown: readonly ColumnKey[], hours = false, taskWidth: number = TASK_WIDTH.min): Column[] {
+export function visibleColumns(shown: readonly ColumnKey[], hours = false, taskWidth: number = TASK_WIDTH.min, maxId = 0): Column[] {
   const columns = CATALOG.filter((c) => c.key === 'id' || c.key === 'task' || shown.includes(c.key));
-  return columns.map((c) => (c.key === 'task' ? { ...c, width: taskWidth } : hours && c.dateTime ? { ...c, width: c.width + DATE_TIME_EXTRA } : c));
+  const digits = String(maxId).length;
+  const width = (c: Column) => {
+    if (c.key === 'task') return taskWidth;
+    if (c.key === 'id' && digits > 3) return Math.ceil(digits * ID_DIGIT) + ID_ROOM;
+    return hours && c.dateTime ? c.width + DATE_TIME_EXTRA : c.width;
+  };
+  return columns.map((c) => ({ ...c, width: width(c) }));
 }
+
+/** Width of an ID's digit (12 px, tabular), and the room beside an ID of four digits or more: its grip on hover, and the padding (Grid.css). */
+const ID_DIGIT = 7.2;
+const ID_ROOM = 14 + 10;
 
 /** Width a time adds to a date column (` 13:00` at 13 px). */
 export const DATE_TIME_EXTRA = 36;

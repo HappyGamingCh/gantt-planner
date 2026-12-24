@@ -1,16 +1,18 @@
 // Plan edits (SPEC §6, §8). Each exported action is one undo step (undo.ts) and recomputes the plan. The rules of
 // a single field edit are in rules.ts; Plan ↔ Track in mode.ts.
+import { planCalendar } from '../engine/compute';
 import { isPlanDate } from '../engine/dates';
-import { hoursPerDayOf } from '../engine/hours';
+import { hoursPerDayOf, midnightEnd } from '../engine/hours';
 import type { ComputeResult, ISODate, Plan, Project, QuickFix, Scope, Task } from '../engine/types';
 import { cleanName } from '../excel/cells';
+import { plural } from '../ui/common/format';
 import { addPlace, insertTasks, newStart, newTask, nextId } from './insert';
-import { hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withTheirTasks } from './outlineOps';
-import { linksOf, renumberBlockers, renumberLinks, withLink, withoutLinks, wouldCycle } from './predecessors';
+import { hasOutline, isSummaryAt, levelsOf, moveAmongSiblings, withLevels, withTheirTasks } from './outlineOps';
+import { linksOf, renumberBlockers, renumberLinks, successorsOf, withLink, withoutLinks, wouldCycle } from './predecessors';
 import { applyEdit, DATE_RANGE_MESSAGE, setByUser, type EditField, type EditValue } from './rules';
-import { rowsOf, shownRows, shownSelection } from './selectors';
+import { isFiltering, rowsOf, shownRows, shownSelection } from './selectors';
 import { openIssues, showToast, useStore } from './store';
-import { commit, undoToast } from './undo';
+import { commit, shownPlan, undoToast } from './undo';
 
 export { DATE_RANGE_MESSAGE, finishSetByLink, readOnlyReason, type EditField, type EditValue } from './rules';
 export { confirmPlanMode, setMode } from './mode';
@@ -22,7 +24,8 @@ const picked = () => shownSelection(get());
 
 /** Edits one field of a task, applying the rules of §8. */
 export function editTask(id: number, field: EditField, value: EditValue): void {
-  const { plan, result } = get();
+  const { result } = get();
+  const plan = shownPlan();
   const task = plan?.tasks.find((t) => t.id === id);
   if (!plan || !result || !task) return;
   const { task: edited, message } = applyEdit(task, result.tasks.find((t) => t.id === id), field, value, plan);
@@ -84,27 +87,30 @@ export function deleteTasks(ids: readonly number[], confirmed = false): void {
   if (!plan || ids.length === 0) return;
   // A major task goes with its tasks and always asks first (§8).
   const going = new Set(withTheirTasks(plan.tasks, ids));
-  const dependents = plan.tasks.filter((t) => !going.has(t.id) && linksOf(t, hoursPerDayOf(plan.project.time)).some((l) => going.has(l.predId))).length;
-  const groups = ids.map((id) => result?.tasks.find((r) => r.id === id)).filter((r) => r?.summary);
-  if ((dependents > 0 || groups.length > 0) && !confirmed) {
-    const only = groups.length === 1 && ids.length === 1 ? groups[0]! : undefined;
-    const group = only && { name: plan.tasks.find((t) => t.id === only.id)!.name, tasks: going.size - 1 };
+  const after = result?.tasks.filter((r) => going.has(r.id)).flatMap((r) => successorsOf(r, hoursPerDayOf(plan.project.time)).map((l) => l.predId)) ?? [];
+  const dependents = new Set(after.filter((id) => !going.has(id))).size;
+  const rows = plan.tasks.filter((t) => going.has(t.id));
+  // One major task and its tasks are named so, in the question and in the toast.
+  const top = rows[0];
+  const group = top && rows.length > 1 && withTheirTasks(plan.tasks, [top.id]).length === rows.length ? { name: top.name, tasks: rows.length - 1 } : undefined;
+  if ((dependents > 0 || result?.tasks.some((r) => r.summary && going.has(r.id))) && !confirmed) {
     return set({ dialog: { kind: 'delete', ids: [...going], dependents, ...(group ? { group } : {}) } });
   }
-  const count = plan.tasks.filter((t) => going.has(t.id)).length;
   const done = commit(
-    (p) => ({
-      ...p,
-      tasks: p.tasks
+    (p) => {
+      // The rows left keep the Levels shown: a blank one is read as the row below's (§4.7), which may be going.
+      const levels = levelsOf(p.tasks).filter((_, i) => !going.has(p.tasks[i]!.id));
+      const tasks = p.tasks
         .filter((t) => !going.has(t.id))
         .map((t) => {
           const text = withoutLinks(t.predecessorsText, going, hoursPerDayOf(p.project.time));
           return text === t.predecessorsText ? t : { ...t, predecessorsText: text };
-        }),
-    }),
+        });
+      return { ...p, tasks: hasOutline(p.tasks) ? withLevels(tasks, levels) : tasks };
+    },
     { selection: [], anchor: null, drawerId: null, dialog: null },
   );
-  if (done) undoToast(count === 1 ? 'Task deleted' : `${count} tasks deleted`);
+  if (done) undoToast(group ? `"${group.name}" and its ${plural(group.tasks, 'task')} deleted` : rows.length === 1 ? 'Task deleted' : `${rows.length} tasks deleted`);
 }
 
 export function deleteSelected(): void {
@@ -113,20 +119,23 @@ export function deleteSelected(): void {
 
 /** §8 Move up/down: row order only; IDs stay. Rows hidden by the search or filters are moved past, not swapped with. */
 export function moveSelected(direction: -1 | 1): void {
-  const { plan, result, filters, pinned } = get();
+  const { result, filters, pinned } = get();
+  const plan = shownPlan();
   const chosen = new Set(picked());
   if (!plan || !result || chosen.size === 0) return;
+  const shown = new Set(shownRows(rowsOf(plan, result), filters, pinned).map((row) => row.task.id)); // the rows of a collapsed major task too
+  // While searching, dragging is off (§7.7) and the rows beside this one may be hidden.
+  const hidden = isFiltering(filters) ? 'Clear the search and filters to move the row further' : undefined;
   if (hasOutline(plan.tasks)) {
     // §8 with major tasks: among the tasks of its own major task only; dragging moves a row to another group.
-    const tasks = moveAmongSiblings(plan.tasks, [...chosen], direction);
-    if (!tasks) return showToast('Drag the row to move it to another group');
+    const tasks = moveAmongSiblings(plan.tasks, [...chosen], direction, shown);
+    if (!tasks) return showToast(hidden ?? 'Drag the row to move it to another group');
     commit((p) => ({ ...p, tasks }));
     return;
   }
-  const shown = new Set(shownRows(rowsOf(plan, result), filters, pinned).map((row) => row.task.id));
   const visible = plan.tasks.filter((t) => shown.has(t.id));
   const edge = direction < 0 ? visible[0] : visible.at(-1);
-  if (!edge || chosen.has(edge.id)) return;
+  if (!edge || chosen.has(edge.id)) return hidden === undefined ? undefined : showToast(hidden);
   const tasks = [...plan.tasks];
   const moving = tasks.filter((t) => chosen.has(t.id));
   for (const task of direction < 0 ? moving : moving.reverse()) {
@@ -142,7 +151,7 @@ export function moveSelected(direction: -1 | 1): void {
 
 /** §7.6 Link (Plan mode): chains the selected tasks FS in row order, skipping links that would close a cycle. */
 export function linkSelected(): void {
-  const { plan } = get();
+  const plan = shownPlan();
   if (!plan) return;
   if (plan.project.mode !== 'Plan') return showToast('Switch to Plan mode to link tasks.');
   const selection = picked();
@@ -163,6 +172,7 @@ export function linkSelected(): void {
     tasks = tasks.map((t) => (t.id === succ ? { ...t, predecessorsText: withLink(t.predecessorsText, { predId: pred, type: 'FS', lag: 0 }, hours) } : t));
   }
   if (tasks !== plan.tasks) commit((p) => ({ ...p, tasks }));
+  else if (skipped === 0) showToast('The selected tasks are linked already');
   if (skipped > 0) showToast(skipped === 1 ? 'A link was skipped: it would create a circular dependency.' : `${skipped} links were skipped: they would create circular dependencies.`);
 }
 
@@ -207,7 +217,7 @@ function renumberRefused(plan: Plan): boolean {
 
 /** §8 Renumber IDs: 1…n in row order, predecessor references rewritten; every view of a task follows it. */
 export function renumber(): void {
-  const { plan, selection, anchor, drawerId, pinned, changes } = get();
+  const { plan, selection, anchor, drawerId, pinned, collapsed, changes } = get();
   if (!plan || renumberRefused(plan)) return;
   const ids = new Map(plan.tasks.flatMap((t, i) => (t.id === i + 1 ? [] : [[t.id, i + 1] as const])));
   if (ids.size === 0) {
@@ -230,16 +240,21 @@ export function renumber(): void {
       anchor: anchor === null ? null : to(anchor),
       drawerId: drawerId === null ? null : to(drawerId),
       pinned: pinned.filter((id) => known.has(id)).map(to),
+      collapsed: collapsed.filter((id) => known.has(id)).map(to),
       changes: remapped, // read issues follow Task.source
     },
     ids,
   );
 }
 
+/** The day a task on Project Start starts: that day, or on a day off the working day after it (§5.4). */
+export const firstDay = (plan: Pick<Plan, 'project' | 'holidays'>): ISODate => planCalendar(plan).snapForward(plan.project.projectStart);
+
 /** Root tasks (no links) that start on Project Start: a new Project Start can take them along (§8). */
 export function rootsOnProjectStart(plan: Plan, result: ComputeResult): Task[] {
-  const linked = new Set(result.tasks.filter((r) => r.links.length > 0).map((r) => r.id));
-  return plan.tasks.filter((t) => !linked.has(t.id) && t.plannedStart === plan.project.projectStart);
+  const first = firstDay(plan); // the starts shown: a blank Planned Start is Project Start
+  const roots = new Set(result.tasks.filter((r) => r.links.length === 0 && !r.summary && r.plannedStart === first).map((r) => r.id));
+  return plan.tasks.filter((t) => roots.has(t.id));
 }
 
 /**
@@ -265,7 +280,7 @@ export function updateProject(fields: Partial<Pick<Project, 'name' | 'owner' | '
 export function setStatusDate(statusDate: ISODate, time?: number): void {
   if (!isPlanDate(statusDate)) return;
   commit((p) => {
-    const statusTime = time ?? p.project.statusTime;
+    const statusTime = midnightEnd(time, p.project.time) ?? p.project.statusTime;
     if (p.project.statusDate === statusDate && p.project.statusTime === statusTime) return p;
     const project = { ...p.project, statusDate };
     if (statusTime !== undefined && p.project.time?.unit === 'Hours') project.statusTime = statusTime;
@@ -280,11 +295,11 @@ export function applyFix(fix: QuickFix): void {
     tasks: p.tasks.map((t) => {
       if (t.id !== fix.taskId) return t;
       if (fix.kind === 'removeLink') return { ...t, predecessorsText: withoutLinks(t.predecessorsText, new Set([fix.predId]), hoursPerDayOf(p.project.time)) };
-      if (fix.kind === 'setActualStart') return { ...t, actualStart: fix.value };
+      if (fix.kind === 'setActualStart') return { ...t, actualStart: fix.value, actualStartTime: fix.time };
       // The fix may also carry the start the engine already uses (100% with neither date), so no number changes.
       // A start outside 1950–2199 is blank to the engine (§5.5), which offered this one in its place.
       const fillStart = fix.actualStart !== undefined && (t.actualStart === undefined || !isPlanDate(t.actualStart));
-      return { ...t, actualFinish: fix.value, ...(fillStart ? { actualStart: fix.actualStart } : {}) };
+      return { ...t, actualFinish: fix.value, actualFinishTime: fix.time, ...(fillStart ? { actualStart: fix.actualStart, actualStartTime: fix.actualStartTime } : {}) };
     }),
   }));
 }

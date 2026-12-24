@@ -7,7 +7,7 @@ import { toDayNumber } from '../../engine/dates';
 import type { Holiday, ISODate } from '../../engine/types';
 import { dayEnd } from '../../engine/hours';
 import { formatDayMonth, withClock } from '../common/format';
-import { bottomSegments, daySegments, gridColumns, hourSegments, layoutChips, monthLabelOffset, monthSegments, showsHolidays, statusX, weekendDays, type ChipBox, type GanttScale } from './scale';
+import { bottomSegments, daySegments, dayText, gridColumns, hourSegments, layoutChips, monthLabelOffset, monthSegments, monthText, showsHolidays, statusX, weekendDays, weeksApart, type ChipBox, type GanttScale } from './scale';
 
 const TIER = TIMELINE_HEIGHT / 2;
 /** Height of a holiday's mark at the foot of the bottom tier when a cell holds a week label, not a day number. */
@@ -42,9 +42,13 @@ export function Timeline({
   // The Hour zoom (§7.8): days on top, their working hours below; every other zoom: months, then days, weeks or ticks.
   const byHour = detail === 'hour' && scale.time !== undefined;
   const cells = detail === 'day' || byHour; // the bottom tier's cells are days, or hours inside them
-  const months = byHour ? daySegments(scale.start, scale.days) : monthSegments(scale.start, scale.days);
+  // Names as long as they fit: "Nov 2026", "Nov" or the year; "Mon 2 Nov 2026" or "2 Nov".
+  const months = byHour
+    ? daySegments(scale.start, scale.days).map((d) => ({ ...d, label: dayText(d.label, px) }))
+    : monthSegments(scale.start, scale.days, px).map((m) => ({ ...m, label: monthText(m.label, px) }));
   const bottom = byHour ? hourSegments(scale.days, scale.time!) : bottomSegments(scale.start, scale.days, detail === 'hour' ? 'day' : detail);
-  const mondays = new Set(gridColumns(scale).weeks);
+  const mondays = new Set(gridColumns(scale).weeks); // the months' first days where weeks are too close
+  const ticks = cells || weeksApart(px) ? bottom.map((b) => b.day) : [...mondays].filter((d) => !months.some((m) => m.day === d));
   const shaded = showsHolidays(scale) ? holidays : [];
   const daysOff = new Set(shaded.map((h) => toDayNumber(h.date) - toDayNumber(scale.start)));
   // §7.8 Weekends: with day numbers or hours, Saturday and Sunday cells are marked (a holiday's grey wins).
@@ -105,12 +109,12 @@ export function Timeline({
           <line key={m.day} className="tl-line" x1={m.day * px + 0.5} x2={m.day * px + 0.5} y1={0} y2={TIMELINE_HEIGHT} />
         ))}
         <line className="tl-line" x1={0} x2={width} y1={TIER + 0.5} y2={TIER + 0.5} />
-        {bottom.map((b) => (
+        {ticks.map((day) => (
           <line
-            key={b.day}
-            className={(detail === 'day' && mondays.has(b.day)) || (byHour && Number.isInteger(b.day)) ? 'tl-tick tl-week' : 'tl-tick'}
-            x1={b.day * px + 0.5}
-            x2={b.day * px + 0.5}
+            key={day}
+            className={(detail === 'day' && mondays.has(day)) || (byHour && Number.isInteger(day)) ? 'tl-tick tl-week' : 'tl-tick'}
+            x1={day * px + 0.5}
+            x2={day * px + 0.5}
             y1={TIER}
             y2={TIMELINE_HEIGHT}
           />
@@ -127,7 +131,7 @@ export function Timeline({
               y={TIER + TIER / 2}
               textAnchor={cells ? 'middle' : 'start'}
             >
-              {cells || b.days * px >= 18 ? b.label : ''}
+              {cells || (b.days * px >= 18 && b.day * px + 4 + b.label.length * 6.2 <= width) ? b.label : ''}
             </text>
           );
         })}
